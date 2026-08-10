@@ -62,6 +62,21 @@ Still pending for this slice:
   - `uv run ruff check .`
   - `uv run pytest -q` — 28 passed.
 
+### LLM factory and model switching — completed 2026-08-10
+
+- Added `app/llm/factory.py`.
+- Added config-driven model resolution by agent name.
+- Supports provider settings for:
+  - OpenAI
+  - Ollama
+- Defaults local development to Ollama `qwen3:4b`.
+- Returns minimal Agno-ready model settings without constructing network clients yet.
+- Added tests for default Ollama config, agent-specific OpenAI config, agent-specific
+  Ollama config, and unsupported provider rejection.
+- Verified:
+  - `uv run ruff check .`
+  - `uv run pytest -q` — 32 passed.
+
 ### Authentication and per-user ownership — completed 2026-08-07
 
 - Added a stdlib SQL migration runner (`app/db.py: run_migrations`) plus
@@ -198,6 +213,7 @@ remainder is renumbered below with the plan-review corrections applied.
    - Provider factory for LLM clients, supporting OpenAI and Ollama.
    - Each agent requests a model by agent name; the factory resolves the provider.
    - Provider settings live in environment/config, never in route handlers.
+   - Done as config resolution only; Agno model construction comes with the Agno step.
 
 7. Add the Agno conversational agent layer.
    - Agno does conversational routing and tool calling only.
