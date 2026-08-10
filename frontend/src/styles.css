@@ -168,10 +168,36 @@ input {
 }
 
 .row {
-  grid-template-columns: 120px 1fr 180px 110px;
+  grid-template-columns: 110px 1fr 180px 100px 70px 42px;
   padding: 12px;
   background: #f8faf6;
   border-radius: 8px;
+}
+
+.cellInput {
+  min-width: 0;
+  border: 1px solid #d2dad1;
+  border-radius: 8px;
+  background: #ffffff;
+  padding: 8px 10px;
+}
+
+.reviewFlag, .okFlag {
+  border-radius: 999px;
+  padding: 5px 8px;
+  text-align: center;
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.reviewFlag {
+  background: #fff1d8;
+  color: #8a5100;
+}
+
+.okFlag {
+  background: #e8f5e6;
+  color: #27613a;
 }
 
 .assistant {
@@ -222,6 +248,10 @@ button {
   display: grid;
   place-items: center;
   cursor: pointer;
+}
+
+.iconButton:disabled {
+  background: #c8d2c8;
 }
 
 .authShell {

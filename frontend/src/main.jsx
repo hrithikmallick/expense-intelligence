@@ -1,9 +1,10 @@
 import React, { useEffect, useMemo, useState } from "react";
 import { createRoot } from "react-dom/client";
-import { Bot, CreditCard, LayoutDashboard, LogOut, ReceiptText, Search, Send, Upload } from "lucide-react";
+import { Bot, Check, CreditCard, LayoutDashboard, LogOut, ReceiptText, Search, Send, Upload } from "lucide-react";
 import "./styles.css";
 
 const API = "http://127.0.0.1:8000";
+const CATEGORIES = ["Food and Dining", "Shopping", "Subscriptions", "Utilities", "Travel", "Healthcare", "Uncategorized"];
 
 function api(path, options = {}) {
   return fetch(`${API}${path}`, { credentials: "include", ...options });
@@ -80,6 +81,7 @@ function Workspace({ user, onSignedOut }) {
   const [chat, setChat] = useState([]);
   const [uploadStatus, setUploadStatus] = useState("");
   const [filter, setFilter] = useState("");
+  const [edits, setEdits] = useState({});
 
   async function load() {
     const [summaryRes, transactionRes, subscriptionRes] = await Promise.all([
@@ -134,6 +136,20 @@ function Workspace({ user, onSignedOut }) {
   async function signOut() {
     await api("/auth/logout", { method: "POST" });
     onSignedOut();
+  }
+
+  function edit(transaction, key, value) {
+    setEdits({ ...edits, [transaction.id]: { merchant: transaction.merchant, category: transaction.category, ...edits[transaction.id], [key]: value } });
+  }
+
+  async function save(transaction) {
+    const draft = edits[transaction.id];
+    if (!draft) return;
+    const response = await json(`/transactions/${transaction.id}`, draft, "PATCH");
+    if (response.status === 401) return onSignedOut();
+    if (!response.ok) return setUploadStatus(detailText((await response.json()).detail));
+    setEdits(Object.fromEntries(Object.entries(edits).filter(([id]) => id !== transaction.id)));
+    await load();
   }
 
   return (
@@ -217,9 +233,15 @@ function Workspace({ user, onSignedOut }) {
             {filteredTransactions.map((txn) => (
               <div className="row" key={txn.id}>
                 <span>{txn.transaction_date}</span>
-                <strong>{txn.merchant}</strong>
-                <span>{txn.category}</span>
+                <input className="cellInput" value={edits[txn.id]?.merchant ?? txn.merchant} onChange={(event) => edit(txn, "merchant", event.target.value)} />
+                <select className="cellInput" value={edits[txn.id]?.category ?? txn.category} onChange={(event) => edit(txn, "category", event.target.value)}>
+                  {CATEGORIES.map((category) => <option key={category}>{category}</option>)}
+                </select>
                 <b>{currency(txn.amount)}</b>
+                <span className={Number(txn.confidence) < 0.8 ? "reviewFlag" : "okFlag"}>
+                  {Number(txn.confidence) < 0.8 ? "Review" : "OK"}
+                </span>
+                <button className="iconButton" disabled={!edits[txn.id]} onClick={() => save(txn)} title="Save transaction correction"><Check size={16} /></button>
               </div>
             ))}
           </div>

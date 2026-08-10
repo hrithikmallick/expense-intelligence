@@ -22,6 +22,18 @@ agent step, not in Phase 7 hardening.
 
 ## Done
 
+### Upload review and transaction correction UI — started 2026-08-10
+
+- Added inline merchant/category correction controls in the transaction table.
+- Wired the UI to existing user-scoped `PATCH /transactions/{id}`.
+- Added a low-confidence marker for imported transactions with confidence below `0.8`.
+- Verified `npm run build` after the frontend change.
+
+Still pending for this slice:
+
+- A dedicated review queue/filter for low-confidence imports.
+- Better success/error feedback per edited row.
+
 ### Authentication and per-user ownership — completed 2026-08-07
 
 - Added a stdlib SQL migration runner (`app/db.py: run_migrations`) plus
@@ -118,12 +130,13 @@ remainder is renumbered below with the plan-review corrections applied.
 0. Confirm the auth screen works in a browser.
    - Sign in at `http://127.0.0.1:5173`, not `localhost:5173`. The session cookie is
      bound to the `127.0.0.1` host and will not be sent from `localhost`.
+   - HTTP verification passes: register `201`, dashboard `200`, logout `204`.
 
 1. Upload review and transaction corrections. *(was steps 3 and 4; same screen)*
    - Keep CSV support first.
    - Store low-confidence imported transactions and surface them for review.
    - Allow the user to update category and merchant from the frontend.
-     `PATCH /transactions/{id}` already exists and is user-scoped; the UI does not call it yet.
+     `PATCH /transactions/{id}` already exists and is user-scoped; the UI now calls it.
    - Store the correction on the transaction first. Add reusable correction rules only
      when repeated corrections justify it.
 
