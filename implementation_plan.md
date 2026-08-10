@@ -216,24 +216,80 @@ remainder is renumbered below with the plan-review corrections applied.
    - Never generate SQL from the LLM.
    - Done for the initial transaction/subscription tools.
 
-4. Add credit-card bill tracking.
-   - Start with manually parsed/uploaded statement fields.
-   - Store due date and amount due only when available.
+4. Add Google SSO login.
+   - Keep existing email/password auth.
+   - Add Google as another sign-in method using the existing HttpOnly session cookie.
+   - Add Google OAuth env config:
+     - `GOOGLE_CLIENT_ID`
+     - `GOOGLE_CLIENT_SECRET`
+     - `GOOGLE_AUTH_REDIRECT_URI`
+   - Add a migration for Google identity linkage.
+   - Add routes:
+     - `GET /auth/google/start`
+     - `GET /auth/google/callback`
+   - Create or reuse a user from the verified Google email.
+   - Do not request Gmail scopes in the SSO step.
 
-5. Add Gmail.
-   - Read-only OAuth. Auth and source ownership are now stable, so this is unblocked.
-   - Search finance-related emails only, using targeted queries and known sender patterns.
-   - Encrypt the refresh token before storing it.
-   - Can start synchronous; move to Celery in step 8.
+5. Add Google connected account and Gmail permission flow.
+   - Read-only Gmail OAuth is separate from SSO.
+   - Add env config:
+     - `GOOGLE_GMAIL_REDIRECT_URI`
+   - Add tables for connected accounts and encrypted OAuth tokens.
+   - Add routes:
+     - `GET /gmail/connect`
+     - `GET /gmail/callback`
+     - `GET /gmail/status`
+     - `DELETE /gmail/disconnect`
+   - Store refresh tokens encrypted before saving.
+   - Request minimum Gmail read-only scope.
 
-6. Add the LLM factory and model switching. *(moved up from step 11)*
+6. Add Gmail finance email fetch.
+   - Search finance-related emails only, using targeted Gmail queries and known sender patterns.
+   - Do not read every email.
+   - Do not send private email content to web search or LLM.
+   - Store message metadata in PostgreSQL.
+   - Fetch matching PDF attachments and create ingestion jobs.
+
+7. Add uploaded document storage.
+   - Add `uploaded_documents`.
+   - For dev, store files locally under an ignored storage directory.
+   - Store metadata in PostgreSQL:
+     - user_id
+     - source type
+     - filename
+     - MIME type
+     - storage path
+     - processing status
+   - Later, replace local storage with S3-compatible storage if needed.
+
+8. Add PDF statement parsing.
+   - Start deterministic first.
+   - Add `pdfplumber`.
+   - Parse PDF text/tables into normalized transaction candidates.
+   - Start with one generic credit-card statement parser.
+   - Extract statement fields only when present:
+     - issuer
+     - statement period
+     - total due
+     - minimum due
+     - due date
+     - card suffix
+   - Use LLM only as fallback for unclear structure, never as the source of truth for totals.
+
+9. Add credit-card bill tracking.
+   - Store bill amount and due date when parsed from statement or Gmail.
+   - Add `bills` table.
+   - Link bills to uploaded documents and source messages.
+   - Show upcoming bills in dashboard.
+
+10. Add the LLM factory and model switching. *(moved up from step 11)*
    - Must land before the agent. The agent cannot be built without a model provider.
    - Provider factory for LLM clients, supporting OpenAI and Ollama.
    - Each agent requests a model by agent name; the factory resolves the provider.
    - Provider settings live in environment/config, never in route handlers.
    - Done as config resolution only; Agno model construction comes with the Agno step.
 
-7. Add the Agno conversational agent layer.
+11. Add the Agno conversational agent layer.
    - Agno does conversational routing and tool calling only.
    - No document processing, financial calculations, database access, Gmail sync, or
      background jobs inside the agent.
@@ -247,10 +303,173 @@ remainder is renumbered below with the plan-review corrections applied.
    - Initial Agno layer is done for router, transaction query, and subscription agents.
      Conversation storage and tool-call audit records are still pending.
 
-8. Add Celery background jobs.
+12. Add Celery background jobs.
    - Redis as broker/result backend, through Docker.
    - Covers PDF processing, OCR, Gmail sync, normalization, duplicate detection,
      subscription detection, and insight generation.
+
+13. Add review and approval for parsed statement transactions.
+   - Reuse the existing low-confidence transaction review UI.
+   - Add review status if needed:
+     - `pending_review`
+     - `approved`
+     - `rejected`
+   - Let the user correct merchant/category before final import when confidence is low.
+
+14. Add conversation storage and tool-call audit.
+   - Add tables:
+     - `conversations`
+     - `agent_messages`
+     - `tool_execution_audit`
+   - Store which specialist agent was used and which backend tool was called.
+   - Never store secrets or complete raw email/statement payloads in audit logs.
+
+## Main Feature Plan: Google SSO + Gmail + PDF Statements
+
+This is the main product path from the current foundation to the desired demo.
+
+### Target Demo Flow
+
+1. User signs in with Google.
+2. User connects Gmail read-only.
+3. Backend searches finance-related Gmail messages only.
+4. Backend finds a statement email with a PDF attachment.
+5. Backend stores the attachment as an uploaded document.
+6. A background job parses the PDF statement.
+7. Extracted transactions are normalized and saved to PostgreSQL.
+8. Low-confidence rows appear in the review UI.
+9. Dashboard updates with spending totals, merchant/category breakdowns, subscriptions,
+   and upcoming bill due date.
+10. User asks the assistant a financial question.
+11. Agno routes the request to a specialist agent.
+12. The specialist calls safe backend tools.
+13. The answer is explained from verified PostgreSQL data.
+
+### Required Database Additions
+
+Add these through new numbered migrations only.
+
+```text
+google_identities
+  id
+  user_id
+  google_sub
+  email
+  created_at
+
+connected_accounts
+  id
+  user_id
+  provider
+  provider_account_id
+  email
+  scopes
+  status
+  created_at
+  updated_at
+
+oauth_tokens
+  id
+  connected_account_id
+  encrypted_refresh_token
+  access_token_expires_at
+  created_at
+  updated_at
+
+email_messages
+  id
+  user_id
+  connected_account_id
+  provider_message_id
+  sender
+  subject
+  received_at
+  has_attachments
+  created_at
+
+uploaded_documents
+  id
+  user_id
+  source_type
+  source_id
+  filename
+  mime_type
+  storage_path
+  processing_status
+  created_at
+  updated_at
+
+bills
+  id
+  user_id
+  uploaded_document_id
+  issuer
+  amount_due
+  minimum_due
+  due_date
+  status
+  created_at
+  updated_at
+```
+
+### Required Backend Modules
+
+```text
+backend/app/google/
+  oauth.py            # Google OAuth URL/callback helpers
+  sso.py              # Google login profile handling
+  gmail.py            # Gmail API calls and targeted search
+
+backend/app/documents/
+  storage.py          # Local dev file storage
+  pdf.py              # PDF text/table extraction
+  statement_parser.py # Deterministic statement parsing
+
+backend/app/workers/
+  celery_app.py
+  tasks.py
+```
+
+### Required Dependencies
+
+Add only when implementing the related step.
+
+```text
+google-auth
+google-auth-oauthlib
+google-api-python-client
+cryptography
+pdfplumber
+celery
+redis
+```
+
+### OAuth Scope Rules
+
+- Google SSO uses profile/email scopes only.
+- Gmail connection uses Gmail read-only scope.
+- Gmail scopes are not requested during login.
+- User can disconnect Gmail at any time.
+- Refresh tokens are encrypted before storage.
+
+### Gmail Search Rules
+
+Use targeted queries such as:
+
+```text
+filename:pdf newer_than:180d
+(statement OR invoice OR receipt OR bill OR refund OR subscription)
+```
+
+Sender patterns can be added gradually for known banks, cards, merchants, and utilities.
+
+### PDF Parsing Rules
+
+- CSV remains supported.
+- PDF parsing starts deterministic.
+- LLM fallback is allowed only when parser confidence is low.
+- LLM output must be validated against extracted source text/tables.
+- Financial totals shown in UI must come from backend calculations.
 
 ## How We Build
 
