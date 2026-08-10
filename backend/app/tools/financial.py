@@ -16,13 +16,23 @@ class TransactionFilters(BaseModel):
     date_to: date | None = None
 
 
+def category_value(category: str) -> str:
+    aliases = {
+        "food": "Food and Dining",
+        "dining": "Food and Dining",
+        "subscription": "Subscriptions",
+        "subscriptions": "Subscriptions",
+    }
+    return aliases.get(category.strip().lower(), category)
+
+
 def filter_sql(filters: TransactionFilters) -> tuple[str, list]:
     """Builds safe WHERE clauses; values always stay parameterized."""
     clauses = ["user_id = %s", "not is_duplicate"]
     params: list = []
     if filters.category:
         clauses.append("lower(category) = lower(%s)")
-        params.append(filters.category)
+        params.append(category_value(filters.category))
     if filters.merchant:
         clauses.append("merchant ilike %s")
         params.append(f"%{filters.merchant}%")

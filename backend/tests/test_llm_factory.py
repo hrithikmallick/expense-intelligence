@@ -5,6 +5,9 @@ from app.llm.factory import agno_model_settings, llm_config
 
 def test_default_llm_is_local_ollama(monkeypatch):
     monkeypatch.delenv("AGENT_DEFAULT_PROVIDER", raising=False)
+    monkeypatch.delenv("AGENT_DEFAULT_MODEL", raising=False)
+    monkeypatch.delenv("AGENT_ROUTER_PROVIDER", raising=False)
+    monkeypatch.delenv("AGENT_ROUTER_MODEL", raising=False)
     config = llm_config("router")
     assert config.provider == "ollama"
     assert config.model == "qwen3:4b"
@@ -32,6 +35,8 @@ def test_agno_model_construction(monkeypatch):
     from app.llm.factory import agno_model
 
     monkeypatch.setenv("AGENT_ROUTER_PROVIDER", "ollama")
+    monkeypatch.delenv("AGENT_ROUTER_MODEL", raising=False)
+    monkeypatch.delenv("AGENT_DEFAULT_MODEL", raising=False)
     model = agno_model("router")
     assert model.id == "qwen3:4b"
 

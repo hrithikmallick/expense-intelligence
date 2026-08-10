@@ -32,7 +32,7 @@ def test_search_transactions_filters_safely(client: TestClient, account):
 
 def test_calculate_spending_returns_total_and_count(client: TestClient, account):
     uid = user_id(client, account)
-    result = calculate_spending(uid, TransactionFilters(category="Food and Dining"))
+    result = calculate_spending(uid, TransactionFilters(category="food"))
     assert result["transaction_count"] == 1
     assert result["total"] == Decimal("1240.00")
 

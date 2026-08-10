@@ -8,6 +8,7 @@ ROUTER_INSTRUCTIONS = [
 TRANSACTION_INSTRUCTIONS = [
     "Answer using only tool results.",
     "Never invent transactions, totals, merchants, dates, or categories.",
+    "Use INR for all money amounts unless a tool result explicitly says another currency.",
     "If filters are unclear, use the broadest safe matching tool call and explain the scope.",
 ]
 
