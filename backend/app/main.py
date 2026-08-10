@@ -5,6 +5,7 @@ from typing import Annotated, Any
 from fastapi import Cookie, FastAPI, File, HTTPException, Response, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 
+from app.agent.manager import run_agent_chat
 from app.auth import (
     SESSION_COOKIE,
     CurrentUser,
@@ -34,7 +35,6 @@ from app.repositories import (
 from app.schemas import ChatRequest, Credentials, RegisterRequest, TransactionUpdate
 from app.security import hash_password, new_session_token, token_fingerprint, verify_password
 from app.services.parsing import parse_csv_statement
-from app.tools.financial import TransactionFilters, calculate_spending, search_transactions
 
 
 @asynccontextmanager
@@ -158,17 +158,7 @@ def get_subscriptions(user: CurrentUser) -> list[dict]:
 
 @app.post("/agent/chat")
 def chat(payload: ChatRequest, user: CurrentUser) -> dict:
-    message = payload.message.lower()
-    category = "Food and Dining" if "food" in message else None
-    filters = TransactionFilters(category=category)
-    result = calculate_spending(user["id"], filters)
-    rows = search_transactions(user["id"], filters)
-    return {
-        "answer": (
-            f"You spent INR {result['total']:,.2f} on {category or 'matching transactions'}. "
-            f"This is based on {result['transaction_count']} verified transaction(s) "
-            "from the backend."
-        ),
-        "tool_used": "calculate_spending",
-        "transactions": rows[:5],
-    }
+    try:
+        return run_agent_chat(user["id"], payload.message)
+    except Exception as exc:
+        raise HTTPException(status_code=503, detail="Agent model is not available") from exc

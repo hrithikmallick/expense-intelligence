@@ -31,3 +31,16 @@ def agno_model_settings(agent: str) -> dict:
     if config.base_url:
         settings["base_url"] = config.base_url
     return settings
+
+
+def agno_model(agent: str):
+    """Builds an Agno model from resolved config; network calls happen only on run."""
+    config = llm_config(agent)
+    if config.provider == "openai":
+        from agno.models.openai import OpenAIChat
+
+        return OpenAIChat(id=config.model)
+
+    from agno.models.ollama import Ollama
+
+    return Ollama(id=config.model, host=config.base_url)

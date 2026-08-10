@@ -77,6 +77,24 @@ Still pending for this slice:
   - `uv run ruff check .`
   - `uv run pytest -q` — 32 passed.
 
+### Agno multi-agent layer — completed 2026-08-10
+
+- Added Agno dependency plus OpenAI and Ollama provider clients.
+- Added small agent modules:
+  - Router Agent
+  - Transaction Query Agent
+  - Subscription Agent
+- Added focused prompts for router, transaction, and subscription responsibilities.
+- Agno tools close over `user_id` and call only the safe financial tool layer.
+- `/agent/chat` now runs through the Agno manager.
+- Runtime note: live chat requires a configured provider:
+  - Ollama running locally with the configured model, default `qwen3:4b`, or
+  - OpenAI environment/API key configured.
+- Added tests for routing, specialist tool boundaries, and Agno model construction.
+- Verified:
+  - `uv run ruff check .`
+  - `uv run pytest -q` — 36 passed.
+
 ### Authentication and per-user ownership — completed 2026-08-07
 
 - Added a stdlib SQL migration runner (`app/db.py: run_migrations`) plus
@@ -226,6 +244,8 @@ remainder is renumbered below with the plan-review corrections applied.
      (`feature_usecase.md` §30). This is a step-7 requirement, not Phase 7 hardening.
    - Replace the placeholder `/agent/chat`, which is currently a hardcoded
      `if "food" in message` branch, not an agent.
+   - Initial Agno layer is done for router, transaction query, and subscription agents.
+     Conversation storage and tool-call audit records are still pending.
 
 8. Add Celery background jobs.
    - Redis as broker/result backend, through Docker.

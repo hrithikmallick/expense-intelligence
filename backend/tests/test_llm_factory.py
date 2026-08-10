@@ -28,6 +28,14 @@ def test_agent_specific_ollama_config(monkeypatch):
     }
 
 
+def test_agno_model_construction(monkeypatch):
+    from app.llm.factory import agno_model
+
+    monkeypatch.setenv("AGENT_ROUTER_PROVIDER", "ollama")
+    model = agno_model("router")
+    assert model.id == "qwen3:4b"
+
+
 def test_unsupported_provider_is_rejected(monkeypatch):
     monkeypatch.setenv("AGENT_ROUTER_PROVIDER", "unknown")
     with pytest.raises(ValueError, match="Unsupported LLM provider"):
