@@ -1,0 +1,265 @@
+from datetime import UTC, datetime, timedelta
+from decimal import Decimal
+from uuid import uuid4
+
+from app.config import session_ttl_hours
+from app.db import connect
+from app.services.intelligence import duplicate_key
+
+DEMO_ROWS = [
+    ("2026-08-01", "SWIGGY INSTAMART", "Swiggy", 1240, "Food and Dining"),
+    ("2026-08-03", "AMZN Mktp IN", "Amazon", 5299, "Shopping"),
+    ("2026-08-05", "NETFLIX.COM", "Netflix", 649, "Subscriptions"),
+    ("2026-07-05", "NETFLIX.COM", "Netflix", 649, "Subscriptions"),
+    ("2026-06-05", "NETFLIX.COM", "Netflix", 649, "Subscriptions"),
+    ("2026-08-07", "BSES ELECTRICITY", "BSES", 2380, "Utilities"),
+]
+EDITABLE_COLUMNS = ("category", "merchant")
+
+
+# --- users and sessions -------------------------------------------------------
+
+
+def create_user(email: str, password_hash: str, display_name: str) -> dict | None:
+    """Returns None when the email is already registered."""
+    with connect() as conn:
+        return conn.execute(
+            """
+            insert into users (id, email, password_hash, display_name)
+            values (%s, %s, %s, %s)
+            on conflict (email) do nothing
+            returning id, email, display_name
+            """,
+            (str(uuid4()), email, password_hash, display_name),
+        ).fetchone()
+
+
+def user_by_email(email: str) -> dict | None:
+    with connect() as conn:
+        return conn.execute("select * from users where email = %s", (email,)).fetchone()
+
+
+def create_session(user_id: str, token_fingerprint: str) -> datetime:
+    expires_at = datetime.now(UTC) + timedelta(hours=session_ttl_hours())
+    with connect() as conn:
+        conn.execute(
+            """
+            insert into sessions (id, user_id, token_hash, expires_at)
+            values (%s, %s, %s, %s)
+            """,
+            (str(uuid4()), user_id, token_fingerprint, expires_at),
+        )
+    return expires_at
+
+
+def user_for_session(token_fingerprint: str) -> dict | None:
+    with connect() as conn:
+        return conn.execute(
+            """
+            select users.id, users.email, users.display_name
+            from sessions
+            join users on users.id = sessions.user_id
+            where sessions.token_hash = %s and sessions.expires_at > now()
+            """,
+            (token_fingerprint,),
+        ).fetchone()
+
+
+def delete_session(token_fingerprint: str) -> None:
+    with connect() as conn:
+        conn.execute("delete from sessions where token_hash = %s", (token_fingerprint,))
+
+
+def purge_expired_sessions() -> int:
+    with connect() as conn:
+        return conn.execute("delete from sessions where expires_at <= now()").rowcount
+
+
+# --- transactions -------------------------------------------------------------
+
+
+def seed_demo(user_id: str) -> None:
+    with connect() as conn:
+        for txn_date, raw, merchant, amount, category in DEMO_ROWS:
+            conn.execute(
+                """
+                insert into transactions
+                (id, user_id, transaction_date, merchant_raw, merchant, amount, category, source)
+                values (%s, %s, %s, %s, %s, %s, %s, 'demo')
+                """,
+                (str(uuid4()), user_id, txn_date, raw, merchant, amount, category),
+            )
+
+
+def add_ingestion_job(user_id: str, filename: str) -> str:
+    job_id = str(uuid4())
+    with connect() as conn:
+        conn.execute(
+            """
+            insert into ingestion_jobs (id, user_id, filename, status)
+            values (%s, %s, %s, 'processing')
+            """,
+            (job_id, user_id, filename),
+        )
+    return job_id
+
+
+def complete_ingestion_job(job_id: str, user_id: str, count: int) -> dict | None:
+    with connect() as conn:
+        return conn.execute(
+            """
+            update ingestion_jobs
+            set status = 'completed', records_imported = %s, completed_at = now()
+            where id = %s and user_id = %s returning *
+            """,
+            (count, job_id, user_id),
+        ).fetchone()
+
+
+def fail_ingestion_job(job_id: str, user_id: str) -> None:
+    with connect() as conn:
+        conn.execute(
+            """
+            update ingestion_jobs
+            set status = 'failed', completed_at = now()
+            where id = %s and user_id = %s
+            """,
+            (job_id, user_id),
+        )
+
+
+def list_jobs(user_id: str) -> list[dict]:
+    with connect() as conn:
+        return list(
+            conn.execute(
+                "select * from ingestion_jobs where user_id = %s order by created_at desc",
+                (user_id,),
+            )
+        )
+
+
+def insert_transactions(user_id: str, rows: list[dict]) -> int:
+    with connect() as conn:
+        for row in rows:
+            conn.execute(
+                """
+                insert into transactions
+                (id, user_id, transaction_date, merchant_raw, merchant, amount,
+                 category, source, confidence)
+                values (%s, %s, %s, %s, %s, %s, %s, %s, %s)
+                """,
+                (
+                    str(uuid4()),
+                    user_id,
+                    row["transaction_date"],
+                    row["merchant_raw"],
+                    row["merchant"],
+                    row["amount"],
+                    row["category"],
+                    row["source"],
+                    row["confidence"],
+                ),
+            )
+    mark_duplicates(user_id)
+    return len(rows)
+
+
+def mark_duplicates(user_id: str) -> None:
+    """Flags repeats of an identical merchant/date/amount within one user's ledger."""
+    seen: set = set()
+    with connect() as conn:
+        rows = conn.execute(
+            """
+            select id, merchant, transaction_date, amount, is_duplicate
+            from transactions where user_id = %s
+            order by transaction_date, merchant, amount, created_at
+            """,
+            (user_id,),
+        ).fetchall()
+        for row in rows:
+            key = duplicate_key(row)
+            is_duplicate = key in seen
+            seen.add(key)
+            if is_duplicate != row["is_duplicate"]:
+                conn.execute(
+                    "update transactions set is_duplicate = %s where id = %s",
+                    (is_duplicate, row["id"]),
+                )
+
+
+def list_transactions(
+    user_id: str, category: str | None = None, merchant: str | None = None
+) -> list[dict]:
+    sql = "select * from transactions where user_id = %s and not is_duplicate"
+    params: list = [user_id]
+    if category:
+        sql += " and lower(category) = lower(%s)"
+        params.append(category)
+    if merchant:
+        sql += " and merchant ilike %s"
+        params.append(f"%{merchant}%")
+    with connect() as conn:
+        return list(conn.execute(f"{sql} order by transaction_date desc", params))
+
+
+def update_transaction(transaction_id: str, user_id: str, payload: dict) -> dict | None:
+    fields = {key: payload[key] for key in EDITABLE_COLUMNS if payload.get(key)}
+    if not fields:
+        return None
+    assignments = ", ".join(f"{key} = %s" for key in fields)
+    with connect() as conn:
+        return conn.execute(
+            f"update transactions set {assignments} where id = %s and user_id = %s returning *",
+            [*fields.values(), transaction_id, user_id],
+        ).fetchone()
+
+
+def dashboard_summary(user_id: str) -> dict:
+    rows = list_transactions(user_id)
+    by_category = totals(rows, "category")
+    return {
+        "total_spending": sum(row["amount"] for row in rows),
+        "transaction_count": len(rows),
+        "category_breakdown": by_category,
+        "merchant_breakdown": totals(rows, "merchant"),
+        "recent_transactions": rows[:5],
+        "smart_insights": insights(by_category, subscriptions(user_id)),
+    }
+
+
+def totals(rows: list[dict], key: str) -> dict[str, Decimal]:
+    result: dict[str, Decimal] = {}
+    for row in rows:
+        result[row[key]] = result.get(row[key], Decimal("0")) + row["amount"]
+    return result
+
+
+def subscriptions(user_id: str) -> list[dict]:
+    grouped: dict[str, list[dict]] = {}
+    for row in list_transactions(user_id):
+        grouped.setdefault(row["merchant"], []).append(row)
+    found = []
+    for merchant, rows in grouped.items():
+        if len(rows) >= 3 or any(row["category"] == "Subscriptions" for row in rows):
+            latest = max(rows, key=lambda row: row["transaction_date"])
+            found.append(
+                {
+                    "merchant": merchant,
+                    "amount": latest["amount"],
+                    "frequency": "Monthly",
+                    "next_expected_date": latest["transaction_date"] + timedelta(days=30),
+                    "annual_cost": latest["amount"] * 12,
+                }
+            )
+    return found
+
+
+def insights(by_category: dict[str, Decimal], recurring: list[dict]) -> list[str]:
+    if not by_category:
+        return ["Upload a statement to unlock category insights."]
+    top = max(by_category, key=by_category.get)
+    found = [f"{top} is currently your largest category."]
+    if recurring:
+        names = ", ".join(item["merchant"] for item in recurring[:3])
+        found.append(f"Recurring payments detected: {names}.")
+    return found

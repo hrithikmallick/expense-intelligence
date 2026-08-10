@@ -1,0 +1,171 @@
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+from typing import Annotated, Any
+
+from fastapi import Cookie, FastAPI, File, HTTPException, Response, UploadFile
+from fastapi.middleware.cors import CORSMiddleware
+
+from app.auth import (
+    SESSION_COOKIE,
+    CurrentUser,
+    clear_session_cookie,
+    set_session_cookie,
+)
+from app.config import seed_demo_data
+from app.db import run_migrations
+from app.repositories import (
+    add_ingestion_job,
+    complete_ingestion_job,
+    create_session,
+    create_user,
+    dashboard_summary,
+    delete_session,
+    fail_ingestion_job,
+    insert_transactions,
+    list_jobs,
+    list_transactions,
+    mark_duplicates,
+    purge_expired_sessions,
+    seed_demo,
+    subscriptions,
+    update_transaction,
+    user_by_email,
+)
+from app.schemas import ChatRequest, Credentials, RegisterRequest, TransactionUpdate
+from app.security import hash_password, new_session_token, token_fingerprint, verify_password
+from app.services.parsing import parse_csv_statement
+
+
+@asynccontextmanager
+async def lifespan(_: FastAPI) -> AsyncIterator[None]:
+    run_migrations()
+    purge_expired_sessions()
+    yield
+
+
+app = FastAPI(title="Expense Intelligence MVP", lifespan=lifespan)
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["http://localhost:5173", "http://127.0.0.1:5173"],
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+
+@app.get("/health")
+def health() -> dict[str, str]:
+    return {"status": "ok"}
+
+
+# --- authentication -----------------------------------------------------------
+
+
+def start_session(response: Response, user_id: str) -> None:
+    token = new_session_token()
+    create_session(user_id, token_fingerprint(token))
+    set_session_cookie(response, token)
+
+
+@app.post("/auth/register", status_code=201)
+def register(payload: RegisterRequest, response: Response) -> dict:
+    user = create_user(payload.email, hash_password(payload.password), payload.display_name)
+    if not user:
+        raise HTTPException(status_code=409, detail="That email is already registered")
+    if seed_demo_data():
+        seed_demo(user["id"])
+    start_session(response, user["id"])
+    return user
+
+
+@app.post("/auth/login")
+def login(payload: Credentials, response: Response) -> dict:
+    user = user_by_email(payload.email)
+    if not user or not verify_password(payload.password, user["password_hash"]):
+        raise HTTPException(status_code=401, detail="Incorrect email or password")
+    start_session(response, user["id"])
+    return {"id": user["id"], "email": user["email"], "display_name": user["display_name"]}
+
+
+@app.post("/auth/logout", status_code=204)
+def logout(
+    response: Response,
+    expense_session: Annotated[str | None, Cookie(alias=SESSION_COOKIE)] = None,
+) -> None:
+    if expense_session:
+        delete_session(token_fingerprint(expense_session))
+    clear_session_cookie(response)
+
+
+@app.get("/auth/me")
+def me(user: CurrentUser) -> dict:
+    return user
+
+
+# --- transactions -------------------------------------------------------------
+
+
+@app.get("/transactions")
+def get_transactions(
+    user: CurrentUser, category: str | None = None, merchant: str | None = None
+) -> list[dict]:
+    return list_transactions(user["id"], category, merchant)
+
+
+@app.patch("/transactions/{transaction_id}")
+def patch_transaction(transaction_id: str, payload: TransactionUpdate, user: CurrentUser) -> dict:
+    row = update_transaction(transaction_id, user["id"], payload.model_dump())
+    if not row:
+        raise HTTPException(status_code=404, detail="Transaction not found")
+    mark_duplicates(user["id"])
+    return row
+
+
+@app.post("/uploads/statements")
+async def upload_statement(
+    user: CurrentUser, file: Annotated[UploadFile, File()]
+) -> dict[str, Any]:
+    if not file.filename or not file.filename.lower().endswith(".csv"):
+        raise HTTPException(status_code=400, detail="MVP upload supports CSV statements first")
+    job_id = add_ingestion_job(user["id"], file.filename)
+    try:
+        rows = parse_csv_statement((await file.read()).decode("utf-8-sig"), file.filename)
+        count = insert_transactions(user["id"], rows)
+    except Exception:
+        fail_ingestion_job(job_id, user["id"])
+        raise
+    return {
+        "job": complete_ingestion_job(job_id, user["id"], count),
+        "records_imported": count,
+    }
+
+
+@app.get("/ingestion-jobs")
+def ingestion_jobs(user: CurrentUser) -> list[dict]:
+    return list_jobs(user["id"])
+
+
+@app.get("/dashboard/summary")
+def summary(user: CurrentUser) -> dict:
+    return dashboard_summary(user["id"])
+
+
+@app.get("/subscriptions")
+def get_subscriptions(user: CurrentUser) -> list[dict]:
+    return subscriptions(user["id"])
+
+
+@app.post("/agent/chat")
+def chat(payload: ChatRequest, user: CurrentUser) -> dict:
+    message = payload.message.lower()
+    category = "Food and Dining" if "food" in message else None
+    rows = list_transactions(user["id"], category=category)
+    total = sum(row["amount"] for row in rows)
+    return {
+        "answer": (
+            f"You spent INR {total:,.2f} on {category or 'matching transactions'}. "
+            f"This is based on {len(rows)} verified transaction(s) from the backend."
+        ),
+        "tool_used": "calculate_spending",
+        "transactions": rows[:5],
+    }
