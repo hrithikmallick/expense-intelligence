@@ -20,7 +20,7 @@ from app.db import run_migrations
 from app.documents.pdf import parse_pdf_statement
 from app.google.gmail import GMAIL_READONLY_SCOPE
 from app.google.gmail import authorization_url as gmail_authorization_url
-from app.google.gmail import refresh_token as gmail_refresh_token
+from app.google.gmail import exchange_code as gmail_exchange_code
 from app.google.sso import authorization_url, verified_profile
 from app.repositories import (
     add_ingestion_job,
@@ -28,15 +28,18 @@ from app.repositories import (
     complete_ingestion_job,
     complete_uploaded_document,
     connected_account_status,
+    create_data_source,
     create_session,
     create_user,
     dashboard_summary,
     delete_session,
     disconnect_connected_account,
+    disconnect_connected_account_by_id,
     fail_ingestion_job,
     fail_uploaded_document,
     get_or_create_google_user,
     insert_transactions,
+    list_connected_accounts,
     list_conversations,
     list_jobs,
     list_messages,
@@ -199,21 +202,24 @@ def gmail_callback(
     try:
         if not gmail_oauth_state or gmail_oauth_state != state:
             raise HTTPException(status_code=400, detail="Invalid Gmail connection state")
-        token, expires_at = gmail_refresh_token(code)
+        token, address, expires_at = gmail_exchange_code(code)
         if not token:
             raise HTTPException(
                 status_code=400,
                 detail="Google did not return a Gmail refresh token. Try connecting again.",
             )
-        upsert_connected_account(
+        # Keyed on the mailbox Google reports, not the app login, so a user can
+        # connect several mailboxes without them overwriting each other.
+        account = upsert_connected_account(
             user["id"],
             "gmail",
-            user["email"],
-            user["email"],
+            address,
+            address,
             [GMAIL_READONLY_SCOPE],
             encrypt_token(token),
             expires_at,
         )
+        create_data_source(user["id"], "gmail", address, connected_account_id=account["id"])
         redirect = RedirectResponse(gmail_return_url("gmail=connected"))
     except HTTPException as exc:
         redirect = RedirectResponse(gmail_return_url(f"gmail_error={quote(str(exc.detail))}"))
@@ -226,8 +232,20 @@ def gmail_status(user: CurrentUser) -> dict:
     return connected_account_status(user["id"], "gmail")
 
 
+@app.get("/gmail/accounts")
+def gmail_accounts(user: CurrentUser) -> list[dict]:
+    return list_connected_accounts(user["id"], "gmail")
+
+
+@app.delete("/gmail/accounts/{account_id}", status_code=204)
+def gmail_disconnect_account(account_id: str, user: CurrentUser) -> None:
+    if not disconnect_connected_account_by_id(account_id, user["id"]):
+        raise HTTPException(status_code=404, detail="Gmail account not found")
+
+
 @app.delete("/gmail/disconnect", status_code=204)
 def gmail_disconnect(user: CurrentUser) -> None:
+    """Disconnects every connected mailbox. Kept for the single-account UI."""
     disconnect_connected_account(user["id"], "gmail")
 
 
@@ -266,13 +284,16 @@ async def upload_statement(
         file.content_type or "application/octet-stream",
         "upload",
     )
+    data_source = create_data_source(
+        user["id"], "upload_statement", file.filename, document_id=document["id"]
+    )
     try:
         content = await file.read()
         if filename.endswith(".csv"):
             rows = parse_csv_statement(decode_csv(content), file.filename)
         else:
             rows = parse_pdf_statement(content, file.filename)
-        count = insert_transactions(user["id"], rows, document["id"])
+        count = insert_transactions(user["id"], rows, document["id"], data_source["id"])
     except Exception:
         fail_ingestion_job(job_id, user["id"])
         fail_uploaded_document(document["id"], user["id"])

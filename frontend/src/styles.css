@@ -729,6 +729,26 @@ textarea.control { height: auto; min-height: 84px; padding: var(--sp-3); resize:
 .summaryRow dt { color: var(--text-muted); }
 .summaryRow dd { margin: 0; font-weight: 600; word-break: break-word; }
 
+.accountRow {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+  padding: var(--sp-3) 0;
+  border-top: 1px solid var(--slate-100);
+}
+
+.accountRow:first-child { border-top: 0; padding-top: 0; }
+.accountText { display: grid; min-width: 0; flex: 1; }
+.accountText strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+.avatar.small {
+  width: 28px;
+  height: 28px;
+  font-size: 12px;
+  background: var(--brand-50);
+  color: var(--brand-700);
+}
+
 .chipRow { display: flex; flex-wrap: wrap; gap: 6px; }
 
 .chip {

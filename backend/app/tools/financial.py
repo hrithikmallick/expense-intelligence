@@ -26,10 +26,17 @@ def category_value(category: str) -> str:
     return aliases.get(category.strip().lower(), category)
 
 
-def filter_sql(filters: TransactionFilters) -> tuple[str, list]:
-    """Builds safe WHERE clauses; values always stay parameterized."""
+def filter_sql(filters: TransactionFilters, spend_only: bool = False) -> tuple[str, list]:
+    """Builds safe WHERE clauses; values always stay parameterized.
+
+    spend_only is not part of TransactionFilters on purpose: it is a property of the
+    question being asked, not a filter the model should be able to set. Totals always
+    pass it; a plain ledger search does not.
+    """
     clauses = ["user_id = %s", "not is_duplicate"]
     params: list = []
+    if spend_only:
+        clauses.append("counts_as_spend")
     if filters.category:
         clauses.append("lower(category) = lower(%s)")
         params.append(category_value(filters.category))
@@ -51,8 +58,10 @@ def filter_sql(filters: TransactionFilters) -> tuple[str, list]:
     return " and ".join(clauses), params
 
 
-def search_transactions(user_id: str, filters: TransactionFilters) -> list[dict]:
-    where, params = filter_sql(filters)
+def search_transactions(
+    user_id: str, filters: TransactionFilters, spend_only: bool = False
+) -> list[dict]:
+    where, params = filter_sql(filters, spend_only)
     with connect() as conn:
         return list(
             conn.execute(
@@ -63,16 +72,18 @@ def search_transactions(user_id: str, filters: TransactionFilters) -> list[dict]
 
 
 def calculate_spending(user_id: str, filters: TransactionFilters) -> dict:
-    rows = search_transactions(user_id, filters)
+    rows = search_transactions(user_id, filters, spend_only=True)
     return {"total": sum(row["amount"] for row in rows), "transaction_count": len(rows)}
 
 
 def get_category_breakdown(user_id: str, filters: TransactionFilters | None = None) -> dict:
-    return totals(search_transactions(user_id, filters or TransactionFilters()), "category")
+    rows = search_transactions(user_id, filters or TransactionFilters(), spend_only=True)
+    return totals(rows, "category")
 
 
 def get_merchant_breakdown(user_id: str, filters: TransactionFilters | None = None) -> dict:
-    return totals(search_transactions(user_id, filters or TransactionFilters()), "merchant")
+    rows = search_transactions(user_id, filters or TransactionFilters(), spend_only=True)
+    return totals(rows, "merchant")
 
 
 def find_subscriptions(user_id: str) -> list[dict]:

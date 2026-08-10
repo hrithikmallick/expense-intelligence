@@ -1,8 +1,8 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import {
   AlertCircle, ArrowLeft, ArrowRight, Bot, Check, CheckCircle2, CreditCard, FileUp,
-  LayoutDashboard, Lightbulb, LogOut, Mail, Menu, Receipt, ReceiptText, RefreshCw, Repeat,
-  Search, Send, Shield, Sparkles, TrendingDown, TrendingUp, Unlink, Upload, Wallet,
+  LayoutDashboard, Lightbulb, LogOut, Mail, Menu, Plus, Receipt, ReceiptText, RefreshCw,
+  Repeat, Search, Send, Shield, Sparkles, TrendingDown, TrendingUp, Unlink, Upload, Wallet,
 } from "lucide-react";
 import {
   Button, Card, EmptyState, FormSection, Input, Modal, PageContainer, PageHeader,
@@ -188,13 +188,18 @@ function Breakdown({ entries, empty }) {
 function DashboardView({ summary, subscriptions, loading, onGoto }) {
   const change = Number(summary?.month_over_month_difference || 0);
   const up = change > 0;
+  const excluded = summary?.excluded_transfer_count || 0;
 
   return (
     <PageContainer>
       <PageHeader
         eyebrow="Overview"
         title="Dashboard"
-        description="Everything below is calculated by the backend from your imported transactions."
+        description={
+          excluded
+            ? "Totals are calculated by the backend and exclude transfers between your own accounts."
+            : "Everything below is calculated by the backend from your imported transactions."
+        }
         actions={<Button icon={Upload} onClick={() => onGoto("upload")}>Import statement</Button>}
       />
 
@@ -213,7 +218,13 @@ function DashboardView({ summary, subscriptions, loading, onGoto }) {
             label="Previous month"
             value={currency(summary?.previous_month_spending)}
           />
-          <StatCard icon={Receipt} tone="info" label="Transactions" value={summary?.transaction_count || 0} />
+          <StatCard
+            icon={Receipt}
+            tone="info"
+            label="Transactions counted"
+            value={summary?.transaction_count || 0}
+            delta={excluded ? `${excluded} transfer${excluded === 1 ? "" : "s"} excluded` : undefined}
+          />
           <StatCard icon={Repeat} tone="neutral" label="Subscriptions" value={subscriptions.length} />
         </div>
       )}
@@ -424,15 +435,15 @@ function readOauthResult() {
 }
 
 function GmailCard() {
-  const [state, setState] = useState(null);
+  const [accounts, setAccounts] = useState(null);
   const [busy, setBusy] = useState(false);
+  const [removing, setRemoving] = useState(null);
   const [error, setError] = useState("");
   const [justConnected, setJustConnected] = useState(false);
 
   const refresh = useCallback(async () => {
-    const response = await api("/gmail/status").catch(() => null);
-    if (response?.ok) setState(await response.json());
-    else setState({ status: "disconnected" });
+    const response = await api("/gmail/accounts").catch(() => null);
+    setAccounts(response?.ok ? await response.json() : []);
   }, []);
 
   useEffect(() => {
@@ -454,41 +465,65 @@ function GmailCard() {
     window.location.href = payload.authorization_url;
   }
 
-  async function disconnect() {
-    setBusy(true);
+  async function disconnect(account) {
+    setRemoving(account.id);
     setError("");
-    const response = await api("/gmail/disconnect", { method: "DELETE" }).catch(() => null);
-    setBusy(false);
-    if (!response?.ok) return setError("Could not disconnect Gmail. Try again.");
+    const response = await api(`/gmail/accounts/${account.id}`, { method: "DELETE" }).catch(() => null);
+    setRemoving(null);
+    if (!response?.ok) return setError(`Could not disconnect ${account.email}. Try again.`);
     await refresh();
   }
 
-  const connected = state?.status === "connected";
+  const connected = accounts?.length > 0;
 
   return (
     <Card
       title="Gmail"
       icon={Mail}
-      description="Read-only access, used only to find finance-related email."
-      actions={state && <StatusBadge tone={connected ? "success" : "neutral"}>{connected ? "Connected" : "Not connected"}</StatusBadge>}
+      description="Read-only access, used only to find finance-related email. Connect as many mailboxes as you need."
+      actions={
+        accounts && (
+          <>
+            <StatusBadge tone={connected ? "success" : "neutral"}>
+              {connected ? `${accounts.length} connected` : "Not connected"}
+            </StatusBadge>
+            {connected && (
+              <Button variant="outline" size="sm" icon={Plus} loading={busy} onClick={connect}>
+                Add another
+              </Button>
+            )}
+          </>
+        )
+      }
     >
-      {!state ? (
+      {!accounts ? (
         <SkeletonRows count={1} />
       ) : connected ? (
-        <>
-          <dl className="summaryList">
-            <div className="summaryRow"><dt>Account</dt><dd>{state.email}</dd></div>
-            <div className="summaryRow"><dt>Scope</dt><dd><span className="chip">gmail.readonly</span></dd></div>
-          </dl>
-          <div className="wizardFoot">
-            <span />
-            <Button variant="danger" icon={Unlink} loading={busy} onClick={disconnect}>Disconnect Gmail</Button>
-          </div>
-        </>
+        <div className="breakdown">
+          {accounts.map((item) => (
+            <div className="accountRow" key={item.id}>
+              <span className="avatar small">{(item.email || "?")[0]}</span>
+              <div className="accountText">
+                <strong>{item.email}</strong>
+                <span className="muted small">gmail.readonly</span>
+              </div>
+              <Button
+                variant="ghost"
+                size="sm"
+                icon={Unlink}
+                loading={removing === item.id}
+                onClick={() => disconnect(item)}
+                aria-label={`Disconnect ${item.email}`}
+              >
+                Disconnect
+              </Button>
+            </div>
+          ))}
+        </div>
       ) : (
         <EmptyState
           icon={Mail}
-          title="Gmail is not connected"
+          title="No mailbox connected"
           description="Connect to let the platform find bank alerts, invoices, and subscription email. It can never send or delete mail."
           action={<Button icon={Mail} loading={busy} onClick={connect}>Connect Gmail</Button>}
         />

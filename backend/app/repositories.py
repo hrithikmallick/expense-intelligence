@@ -166,6 +166,38 @@ def connected_account_status(user_id: str, provider: str) -> dict:
     return account or {"status": "disconnected"}
 
 
+def list_connected_accounts(user_id: str, provider: str) -> list[dict]:
+    """Every live account for the provider. A user may connect several mailboxes."""
+    with connect() as conn:
+        return list(
+            conn.execute(
+                """
+                select id, email, provider_account_id, status, scopes, created_at, updated_at
+                from connected_accounts
+                where user_id = %s and provider = %s and status = 'connected'
+                order by created_at
+                """,
+                (user_id, provider),
+            )
+        )
+
+
+def disconnect_connected_account_by_id(account_id: str, user_id: str) -> bool:
+    """Scoped by user_id so one user cannot disconnect another user's mailbox."""
+    with connect() as conn:
+        return (
+            conn.execute(
+                """
+                update connected_accounts
+                set status = 'disconnected', updated_at = now()
+                where id = %s and user_id = %s and status = 'connected'
+                """,
+                (account_id, user_id),
+            ).rowcount
+            > 0
+        )
+
+
 def disconnect_connected_account(user_id: str, provider: str) -> bool:
     with connect() as conn:
         return (
@@ -278,15 +310,52 @@ def list_jobs(user_id: str) -> list[dict]:
         )
 
 
-def insert_transactions(user_id: str, rows: list[dict], source_id: str | None = None) -> int:
+def create_data_source(
+    user_id: str,
+    kind: str,
+    label: str,
+    document_id: str | None = None,
+    connected_account_id: str | None = None,
+    financial_account_id: str | None = None,
+) -> dict:
+    with connect() as conn:
+        return conn.execute(
+            """
+            insert into data_sources
+            (id, user_id, kind, label, document_id, connected_account_id, financial_account_id)
+            values (%s, %s, %s, %s, %s, %s, %s)
+            returning *
+            """,
+            (
+                str(uuid4()),
+                user_id,
+                kind,
+                label,
+                document_id,
+                connected_account_id,
+                financial_account_id,
+            ),
+        ).fetchone()
+
+
+def insert_transactions(
+    user_id: str,
+    rows: list[dict],
+    source_id: str | None = None,
+    data_source_id: str | None = None,
+) -> int:
+    """Rows carry direction and transaction_type when the adapter knows them; the
+    column defaults describe a card-style expense, which is what CSV and PDF
+    statement rows are until the bank adapter lands."""
     with connect() as conn:
         for row in rows:
             conn.execute(
                 """
                 insert into transactions
                 (id, user_id, transaction_date, merchant_raw, merchant, amount,
-                 category, source, confidence)
-                values (%s, %s, %s, %s, %s, %s, %s, %s, %s)
+                 category, source, confidence, data_source_id, direction,
+                 transaction_type, description, reference_number)
+                values (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
                 """,
                 (
                     str(uuid4()),
@@ -298,6 +367,11 @@ def insert_transactions(user_id: str, rows: list[dict], source_id: str | None = 
                     row["category"],
                     source_id or row["source"],
                     row["confidence"],
+                    data_source_id,
+                    row.get("direction", "debit"),
+                    row.get("transaction_type", "expense"),
+                    row.get("description"),
+                    row.get("reference_number"),
                 ),
             )
     mark_duplicates(user_id)
@@ -328,10 +402,18 @@ def mark_duplicates(user_id: str) -> None:
 
 
 def list_transactions(
-    user_id: str, category: str | None = None, merchant: str | None = None
+    user_id: str,
+    category: str | None = None,
+    merchant: str | None = None,
+    spend_only: bool = False,
 ) -> list[dict]:
+    """spend_only applies Rule B: transfers between the user's own accounts, income,
+    and refunds are real transactions but they are not spending. The ledger view wants
+    everything; every total wants spend_only."""
     sql = "select * from transactions where user_id = %s and not is_duplicate"
     params: list = [user_id]
+    if spend_only:
+        sql += " and counts_as_spend"
     if category:
         sql += " and lower(category) = lower(%s)"
         params.append(category)
@@ -355,18 +437,22 @@ def update_transaction(transaction_id: str, user_id: str, payload: dict) -> dict
 
 
 def dashboard_summary(user_id: str) -> dict:
-    rows = list_transactions(user_id)
-    by_category = totals(rows, "category")
+    """Totals count spending only. The recent-transaction list shows everything,
+    because a transfer is still something the user wants to see in their ledger."""
+    spend = list_transactions(user_id, spend_only=True)
+    everything = list_transactions(user_id)
+    by_category = totals(spend, "category")
     month = month_totals(user_id)
     return {
-        "total_spending": sum(row["amount"] for row in rows),
+        "total_spending": sum(row["amount"] for row in spend),
         "current_month_spending": month["current"],
         "previous_month_spending": month["previous"],
         "month_over_month_difference": month["current"] - month["previous"],
-        "transaction_count": len(rows),
+        "transaction_count": len(spend),
+        "excluded_transfer_count": len(everything) - len(spend),
         "category_breakdown": by_category,
-        "merchant_breakdown": totals(rows, "merchant"),
-        "recent_transactions": rows[:5],
+        "merchant_breakdown": totals(spend, "merchant"),
+        "recent_transactions": everything[:5],
         "smart_insights": insights(by_category, subscriptions(user_id)),
     }
 
@@ -391,7 +477,7 @@ def month_totals(user_id: str) -> dict[str, Decimal]:
                   and transaction_date < bounds.current_start
               ), 0) as previous
             from transactions, bounds
-            where user_id = %s and not is_duplicate
+            where user_id = %s and not is_duplicate and counts_as_spend
             """,
             (user_id,),
         ).fetchone()
@@ -407,7 +493,7 @@ def totals(rows: list[dict], key: str) -> dict[str, Decimal]:
 
 def subscriptions(user_id: str) -> list[dict]:
     grouped: dict[str, list[dict]] = {}
-    for row in list_transactions(user_id):
+    for row in list_transactions(user_id, spend_only=True):
         grouped.setdefault(row["merchant"], []).append(row)
     found = []
     for merchant, rows in grouped.items():
