@@ -4,6 +4,8 @@ from typing import Annotated, Any
 
 from fastapi import Cookie, FastAPI, File, HTTPException, Response, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import RedirectResponse
+from google.auth import exceptions as google_exceptions
 
 from app.agent.manager import run_agent_chat
 from app.auth import (
@@ -12,8 +14,9 @@ from app.auth import (
     clear_session_cookie,
     set_session_cookie,
 )
-from app.config import seed_demo_data
+from app.config import frontend_url, seed_demo_data
 from app.db import run_migrations
+from app.google.sso import authorization_url, verified_profile
 from app.repositories import (
     add_ingestion_job,
     complete_ingestion_job,
@@ -22,6 +25,7 @@ from app.repositories import (
     dashboard_summary,
     delete_session,
     fail_ingestion_job,
+    get_or_create_google_user,
     insert_transactions,
     list_conversations,
     list_jobs,
@@ -89,6 +93,43 @@ def login(payload: Credentials, response: Response) -> dict:
         raise HTTPException(status_code=401, detail="Incorrect email or password")
     start_session(response, user["id"])
     return {"id": user["id"], "email": user["email"], "display_name": user["display_name"]}
+
+
+@app.get("/auth/google/start")
+def google_start(response: Response) -> dict:
+    url, state = authorization_url()
+    response.set_cookie(
+        "google_oauth_state",
+        state,
+        max_age=600,
+        httponly=True,
+        secure=False,
+        samesite="lax",
+        path="/",
+    )
+    return {"authorization_url": url}
+
+
+@app.get("/auth/google/callback")
+def google_callback(
+    code: str,
+    state: str,
+    response: Response,
+    google_oauth_state: Annotated[str | None, Cookie()] = None,
+) -> RedirectResponse:
+    if not google_oauth_state or google_oauth_state != state:
+        raise HTTPException(status_code=400, detail="Invalid Google sign-in state")
+    try:
+        profile = verified_profile(code)
+    except google_exceptions.GoogleAuthError as exc:
+        raise HTTPException(status_code=400, detail="Google sign-in verification failed") from exc
+    if not profile.get("email_verified"):
+        raise HTTPException(status_code=400, detail="Google email is not verified")
+    user = get_or_create_google_user(profile["sub"], profile["email"], profile.get("name", ""))
+    redirect = RedirectResponse(frontend_url())
+    start_session(redirect, user["id"])
+    redirect.delete_cookie("google_oauth_state", path="/")
+    return redirect
 
 
 @app.post("/auth/logout", status_code=204)

@@ -1,6 +1,6 @@
 :root {
   color: #17211d;
-  background: #f6f7f2;
+  background: #eef3ef;
   font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
 }
 
@@ -10,18 +10,41 @@
 
 body {
   margin: 0;
+  min-width: 320px;
+  background:
+    linear-gradient(112deg, rgba(31, 107, 69, 0.13) 0 18%, transparent 18% 100%),
+    linear-gradient(24deg, transparent 0 68%, rgba(36, 77, 100, 0.12) 68% 100%),
+    linear-gradient(135deg, #eef3ef 0%, #f8faf7 46%, #e7efe9 100%);
+  background-attachment: fixed;
+}
+
+button, input, select {
+  font: inherit;
 }
 
 main {
   min-height: 100vh;
   display: grid;
-  grid-template-columns: 248px 1fr;
+  grid-template-columns: 260px 1fr;
 }
 
 aside {
-  background: #10231d;
+  position: sticky;
+  top: 0;
+  height: 100vh;
   color: #f7fbf7;
   padding: 24px;
+  background: linear-gradient(180deg, rgba(13, 32, 27, 0.96), rgba(24, 56, 45, 0.92));
+  border-right: 1px solid rgba(255, 255, 255, 0.12);
+  box-shadow: 18px 0 50px rgba(24, 42, 34, 0.16);
+}
+
+aside::after {
+  content: "";
+  display: block;
+  height: 1px;
+  margin-top: 24px;
+  background: linear-gradient(90deg, rgba(255, 255, 255, 0.42), transparent);
 }
 
 .brand, nav a, .status, .upload, .search, .composer, .tableTools {
@@ -31,9 +54,10 @@ aside {
 }
 
 .brand {
-  font-weight: 800;
+  font-weight: 850;
   font-size: 20px;
   margin-bottom: 34px;
+  letter-spacing: 0;
 }
 
 nav {
@@ -41,19 +65,22 @@ nav {
   gap: 8px;
 }
 
-nav a {
+nav a, .account a {
   color: #dbe7df;
   text-decoration: none;
   padding: 12px;
   border-radius: 8px;
+  transition: background 160ms ease, transform 160ms ease, color 160ms ease;
 }
 
-nav a:hover {
-  background: #1c3a31;
+nav a:hover, .account a:hover {
+  background: rgba(255, 255, 255, 0.1);
+  color: white;
+  transform: translateX(2px);
 }
 
 .workspace {
-  padding: 28px;
+  padding: 30px;
   display: grid;
   gap: 22px;
 }
@@ -63,6 +90,7 @@ header {
   align-items: end;
   justify-content: space-between;
   gap: 20px;
+  padding: 6px 2px;
 }
 
 h1, h2, p {
@@ -70,8 +98,9 @@ h1, h2, p {
 }
 
 h1 {
-  font-size: 34px;
-  line-height: 1.1;
+  font-size: 38px;
+  line-height: 1.04;
+  letter-spacing: 0;
 }
 
 h2 {
@@ -80,15 +109,25 @@ h2 {
 }
 
 .eyebrow, .muted {
-  color: #65716b;
+  color: #61736a;
+}
+
+.eyebrow {
+  font-size: 12px;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
 }
 
 .status {
-  background: #dff1dc;
+  background: rgba(255, 255, 255, 0.64);
   color: #1e5b32;
-  padding: 10px 12px;
+  padding: 10px 14px;
+  border: 1px solid rgba(31, 107, 69, 0.16);
   border-radius: 999px;
-  font-weight: 700;
+  font-weight: 800;
+  box-shadow: 0 12px 34px rgba(24, 42, 34, 0.08);
+  backdrop-filter: blur(18px);
 }
 
 .metrics, .grid {
@@ -102,21 +141,45 @@ h2 {
 }
 
 .metric, .panel {
-  background: #ffffff;
-  border: 1px solid #dde4dc;
+  background: rgba(255, 255, 255, 0.68);
+  border: 1px solid rgba(255, 255, 255, 0.72);
   border-radius: 8px;
   padding: 18px;
-  box-shadow: 0 12px 30px rgba(23, 33, 29, 0.06);
+  box-shadow: 0 20px 55px rgba(31, 52, 42, 0.11);
+  backdrop-filter: blur(20px);
+  transition: transform 160ms ease, box-shadow 160ms ease, border-color 160ms ease;
+}
+
+.metric {
+  position: relative;
+  overflow: hidden;
+  transition: transform 160ms ease, box-shadow 160ms ease;
+}
+
+.metric::before {
+  content: "";
+  position: absolute;
+  inset: 0 0 auto;
+  height: 3px;
+  background: linear-gradient(90deg, #1f6b45, #8aa68f, #244d64);
+}
+
+.metric:hover, .panel:hover {
+  transform: translateY(-1px);
+  box-shadow: 0 24px 70px rgba(31, 52, 42, 0.15);
+  border-color: rgba(255, 255, 255, 0.9);
 }
 
 .metric span {
   color: #65716b;
+  font-weight: 750;
 }
 
 .metric strong {
   display: block;
   margin-top: 8px;
-  font-size: 28px;
+  font-size: 30px;
+  letter-spacing: 0;
 }
 
 .bar, .row, .panelHead {
@@ -128,16 +191,24 @@ h2 {
 
 .bar, .insight {
   padding: 12px 0;
-  border-top: 1px solid #edf0eb;
+  border-top: 1px solid rgba(85, 112, 94, 0.13);
 }
 
 .upload {
   width: max-content;
   cursor: pointer;
-  border: 1px solid #aeb9b0;
+  border: 1px solid rgba(31, 107, 69, 0.24);
   border-radius: 8px;
   padding: 12px 14px;
-  font-weight: 700;
+  background: #1f6b45;
+  color: white;
+  font-weight: 800;
+  transition: transform 160ms ease, box-shadow 160ms ease;
+}
+
+.upload:hover, button:hover:not(:disabled) {
+  transform: translateY(-1px);
+  box-shadow: 0 12px 26px rgba(31, 107, 69, 0.22);
 }
 
 .upload input {
@@ -152,18 +223,22 @@ h2 {
   justify-content: end;
 }
 
-.search {
-  border: 1px solid #d2dad1;
+.search, .composer, .cellInput, .field input {
+  border: 1px solid rgba(85, 112, 94, 0.22);
   border-radius: 8px;
+  background: rgba(255, 255, 255, 0.68);
+}
+
+.search {
   padding: 8px 10px;
 }
 
-input {
+input, select {
   width: 100%;
   border: 0;
   outline: 0;
   background: transparent;
-  font: inherit;
+  color: #17211d;
 }
 
 .table {
@@ -174,15 +249,19 @@ input {
 .row {
   grid-template-columns: 110px 1fr 180px 100px 70px 42px;
   padding: 12px;
-  background: #f8faf6;
+  background: rgba(248, 250, 246, 0.78);
+  border: 1px solid rgba(255, 255, 255, 0.7);
   border-radius: 8px;
+  transition: background 160ms ease, transform 160ms ease;
+}
+
+.row:hover {
+  background: rgba(255, 255, 255, 0.86);
+  transform: translateX(2px);
 }
 
 .cellInput {
   min-width: 0;
-  border: 1px solid #d2dad1;
-  border-radius: 8px;
-  background: #ffffff;
   padding: 8px 10px;
 }
 
@@ -191,7 +270,7 @@ input {
   padding: 5px 8px;
   text-align: center;
   font-size: 12px;
-  font-weight: 700;
+  font-weight: 800;
 }
 
 .reviewFlag {
@@ -210,13 +289,15 @@ input {
 }
 
 .chat {
-  min-height: 130px;
+  min-height: 150px;
   display: grid;
+  align-content: start;
   gap: 10px;
 }
 
 .user, .assistant .assistant {
-  padding: 12px;
+  max-width: min(760px, 92%);
+  padding: 12px 14px;
   border-radius: 8px;
 }
 
@@ -227,7 +308,8 @@ input {
 }
 
 .assistant .assistant {
-  background: #edf4e9;
+  background: rgba(232, 244, 238, 0.9);
+  border: 1px solid rgba(31, 107, 69, 0.12);
 }
 
 small {
@@ -237,8 +319,6 @@ small {
 }
 
 .composer {
-  border: 1px solid #cbd6cc;
-  border-radius: 8px;
   padding: 8px;
 }
 
@@ -252,15 +332,16 @@ button {
   display: grid;
   place-items: center;
   cursor: pointer;
+  transition: transform 160ms ease, box-shadow 160ms ease, background 160ms ease;
 }
 
 .toggle {
   width: auto;
   padding: 0 12px;
-  background: #eaf0e9;
+  background: rgba(255, 255, 255, 0.72);
   color: #244235;
-  font: inherit;
-  font-weight: 700;
+  border: 1px solid rgba(85, 112, 94, 0.18);
+  font-weight: 800;
 }
 
 .toggle.active {
@@ -268,8 +349,10 @@ button {
   color: white;
 }
 
-.iconButton:disabled {
-  background: #c8d2c8;
+.iconButton:disabled, button:disabled {
+  background: #9aad9d;
+  cursor: default;
+  box-shadow: none;
 }
 
 .authShell {
@@ -277,12 +360,29 @@ button {
   display: grid;
   place-items: center;
   padding: 24px;
+  position: relative;
+  overflow: hidden;
+  background:
+    linear-gradient(118deg, rgba(255, 255, 255, 0.13) 0 16%, transparent 16% 100%),
+    linear-gradient(34deg, transparent 0 62%, rgba(202, 219, 208, 0.16) 62% 100%),
+    linear-gradient(140deg, rgba(11, 30, 25, 0.94), rgba(35, 73, 60, 0.82));
 }
 
 .authCard {
-  width: min(400px, 100%);
+  width: min(430px, 100%);
   display: grid;
   gap: 14px;
+  padding: 26px;
+  background: rgba(255, 255, 255, 0.72);
+  border: 1px solid rgba(255, 255, 255, 0.74);
+  box-shadow: 0 28px 90px rgba(0, 0, 0, 0.24);
+  position: relative;
+  backdrop-filter: blur(24px);
+}
+
+.authCard h2 {
+  font-size: 28px;
+  margin-bottom: 2px;
 }
 
 .brand.dark {
@@ -297,35 +397,35 @@ button {
 
 .field span {
   font-size: 13px;
-  font-weight: 700;
+  font-weight: 800;
   color: #55705e;
 }
 
 .field input {
-  border: 1px solid #cbd6cc;
-  border-radius: 8px;
-  padding: 11px 12px;
+  padding: 12px;
 }
 
-.field input:focus {
-  border-color: #1f6b45;
+.field input:focus, .cellInput:focus, .search:focus-within, .composer:focus-within {
+  border-color: rgba(31, 107, 69, 0.64);
+  box-shadow: 0 0 0 4px rgba(31, 107, 69, 0.1);
 }
 
 button.wide {
   width: 100%;
-  height: 42px;
-  font: inherit;
-  font-weight: 700;
+  height: 44px;
+  font-weight: 850;
 }
 
-button:disabled {
-  background: #7d9a8a;
-  cursor: default;
+button.secondary {
+  background: rgba(255, 255, 255, 0.82);
+  color: #17211d;
+  border: 1px solid rgba(85, 112, 94, 0.24);
 }
 
 .error {
   color: #a3231f;
-  background: #fbeceb;
+  background: rgba(251, 236, 235, 0.86);
+  border: 1px solid rgba(163, 35, 31, 0.12);
   border-radius: 8px;
   padding: 10px 12px;
   font-size: 14px;
@@ -340,13 +440,13 @@ button:disabled {
 .account {
   margin-top: 34px;
   padding-top: 18px;
-  border-top: 1px solid #1c3a31;
+  border-top: 1px solid rgba(255, 255, 255, 0.12);
   display: grid;
   gap: 4px;
 }
 
 .account p {
-  font-weight: 700;
+  font-weight: 800;
 }
 
 .account small {
@@ -357,27 +457,20 @@ button:disabled {
 
 .account a {
   margin-top: 10px;
-  color: #dbe7df;
-  text-decoration: none;
-  padding: 10px 12px;
-  border-radius: 8px;
   display: flex;
   align-items: center;
   gap: 10px;
   cursor: pointer;
 }
 
-.account a:hover {
-  background: #1c3a31;
-}
-
-@media (max-width: 860px) {
+@media (max-width: 980px) {
   main {
     grid-template-columns: 1fr;
   }
 
   aside {
     position: static;
+    height: auto;
   }
 
   nav, .metrics, .grid {
@@ -386,6 +479,10 @@ button:disabled {
 
   header, .panelHead {
     display: grid;
+  }
+
+  .tableTools {
+    justify-content: stretch;
   }
 
   .row {

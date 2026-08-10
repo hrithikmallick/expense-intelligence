@@ -11,7 +11,7 @@ passes, migrations `001`–`003` applied, agent verified live on Ollama `qwen3:4
 | 1 | Upload review + corrections | Done |
 | 2 | Dashboard incl. month comparison | Done |
 | 3 | Safe query/tool layer | Done |
-| 4 | Google SSO login | **Not started** |
+| 4 | Google SSO login | Implemented, callback unit-tested, browser callback pending |
 | 5 | Gmail connect + permission flow | **Not started** |
 | 6 | Gmail finance email fetch | **Not started** |
 | 7 | Uploaded document storage | **Not started** |
@@ -357,6 +357,18 @@ remainder is renumbered below with the plan-review corrections applied.
      - `GET /auth/google/callback`
    - Create or reuse a user from the verified Google email.
    - Do not request Gmail scopes in the SSO step.
+   - Implemented:
+     - Google auth URL start endpoint
+     - Google callback endpoint
+     - `google_identities` migration
+     - frontend "Continue with Google" button
+     - SSO tests with Google calls mocked
+   - Verified:
+     - `/auth/google/start` builds a Google URL from `secret.json`
+     - state cookie is set
+     - callback behavior is covered by tests
+   - Still pending:
+     - Browser click-through with a real Google account
 
 5. Add Google connected account and Gmail permission flow.
    - Read-only Gmail OAuth is separate from SSO.

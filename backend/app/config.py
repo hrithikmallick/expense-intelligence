@@ -29,3 +29,25 @@ def cookie_secure() -> bool:
 def seed_demo_data() -> bool:
     """Gives each new account demo transactions so the dashboard is not empty."""
     return getenv("SEED_DEMO_DATA", "true").lower() == "true"
+
+
+@lru_cache
+def google_client_config() -> dict:
+    return {
+        "web": {
+            "client_id": getenv("GOOGLE_CLIENT_ID", ""),
+            "client_secret": getenv("GOOGLE_CLIENT_SECRET", ""),
+            "auth_uri": "https://accounts.google.com/o/oauth2/auth",
+            "token_uri": "https://oauth2.googleapis.com/token",
+        }
+    }
+
+
+@lru_cache
+def google_auth_redirect_uri() -> str:
+    return getenv("GOOGLE_AUTH_REDIRECT_URI", "http://localhost:8000/auth/google/callback")
+
+
+@lru_cache
+def frontend_url() -> str:
+    return getenv("FRONTEND_URL", "http://localhost:5173")

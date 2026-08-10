@@ -36,6 +36,40 @@ def create_user(email: str, password_hash: str, display_name: str) -> dict | Non
         ).fetchone()
 
 
+def get_or_create_google_user(google_sub: str, email: str, display_name: str) -> dict:
+    """Links Google identity to an existing email account or creates a locked user."""
+    with connect() as conn:
+        existing = conn.execute(
+            """
+            select users.id, users.email, users.display_name
+            from google_identities
+            join users on users.id = google_identities.user_id
+            where google_identities.google_sub = %s
+            """,
+            (google_sub,),
+        ).fetchone()
+        if existing:
+            return existing
+        user = conn.execute(
+            """
+            insert into users (id, email, password_hash, display_name)
+            values (%s, %s, 'google-sso', %s)
+            on conflict (email) do update set email = excluded.email
+            returning id, email, display_name
+            """,
+            (str(uuid4()), email, display_name or email),
+        ).fetchone()
+        conn.execute(
+            """
+            insert into google_identities (id, user_id, google_sub, email)
+            values (%s, %s, %s, %s)
+            on conflict (google_sub) do nothing
+            """,
+            (str(uuid4()), user["id"], google_sub, email),
+        )
+        return user
+
+
 def user_by_email(email: str) -> dict | None:
     with connect() as conn:
         return conn.execute("select * from users where email = %s", (email,)).fetchone()

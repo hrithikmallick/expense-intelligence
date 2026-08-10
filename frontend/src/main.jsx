@@ -3,7 +3,7 @@ import { createRoot } from "react-dom/client";
 import { Bot, Check, CreditCard, LayoutDashboard, LogOut, ReceiptText, Search, Send, Upload } from "lucide-react";
 import "./styles.css";
 
-const API = "http://127.0.0.1:8000";
+const API = `${window.location.protocol}//${window.location.hostname}:8000`;
 const CATEGORIES = ["Food and Dining", "Shopping", "Subscriptions", "Utilities", "Travel", "Healthcare", "Uncategorized"];
 
 function api(path, options = {}) {
@@ -42,10 +42,22 @@ function AuthScreen({ onSignedIn }) {
     onSignedIn(payload);
   }
 
+  async function googleSignIn() {
+    setBusy(true);
+    setError("");
+    const response = await api("/auth/google/start").catch(() => null);
+    setBusy(false);
+    if (!response) return setError("Cannot reach the backend on port 8000.");
+    const payload = await response.json();
+    if (!response.ok) return setError(detailText(payload.detail));
+    window.location.href = payload.authorization_url;
+  }
+
   return (
     <div className="authShell">
       <form className="panel authCard" onSubmit={submit}>
         <div className="brand dark"><CreditCard size={24} /> Expense AI</div>
+        <p className="eyebrow">Private expense intelligence</p>
         <h2>{registering ? "Create your account" : "Sign in"}</h2>
         {registering && (
           <label className="field"><span>Name</span><input required {...field("display_name")} /></label>
@@ -58,6 +70,9 @@ function AuthScreen({ onSignedIn }) {
         {error && <p className="error">{error}</p>}
         <button className="wide" type="submit" disabled={busy}>
           {busy ? "Please wait..." : registering ? "Create account" : "Sign in"}
+        </button>
+        <button className="wide secondary" type="button" disabled={busy} onClick={googleSignIn}>
+          Continue with Google
         </button>
         <p className="muted switch" onClick={() => { setMode(registering ? "login" : "register"); setError(""); }}>
           {registering ? "Already have an account? Sign in" : "New here? Create an account"}
