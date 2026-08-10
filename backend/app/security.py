@@ -2,6 +2,10 @@ import hashlib
 import hmac
 import secrets
 
+from cryptography.fernet import Fernet, InvalidToken
+
+from app.config import oauth_token_key
+
 SCRYPT_N = 2**14
 SCRYPT_R = 8
 SCRYPT_P = 1
@@ -37,3 +41,22 @@ def new_session_token() -> str:
 def token_fingerprint(token: str) -> str:
     """Only the fingerprint is stored, so a database leak cannot replay sessions."""
     return hashlib.sha256(token.encode()).hexdigest()
+
+
+def token_cipher() -> Fernet:
+    key = oauth_token_key()
+    if not key:
+        raise ValueError("OAUTH_TOKEN_KEY is required to store OAuth refresh tokens")
+    return Fernet(key.encode())
+
+
+def encrypt_token(token: str) -> str:
+    """Stores refresh tokens encrypted at rest."""
+    return token_cipher().encrypt(token.encode()).decode()
+
+
+def decrypt_token(encrypted: str) -> str | None:
+    try:
+        return token_cipher().decrypt(encrypted.encode()).decode()
+    except (InvalidToken, ValueError):
+        return None

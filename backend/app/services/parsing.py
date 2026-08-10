@@ -16,6 +16,17 @@ def parse_date(value: str) -> date:
     raise HTTPException(status_code=400, detail=f"Invalid date: {value}")
 
 
+def decode_csv(content: bytes) -> str:
+    """A binary or mis-encoded upload must read as a clear 400, not a 500."""
+    try:
+        return content.decode("utf-8-sig")
+    except UnicodeDecodeError as exc:
+        raise HTTPException(
+            status_code=400,
+            detail="This CSV could not be read. Save it as UTF-8 text and try again.",
+        ) from exc
+
+
 def parse_csv_statement(content: str, source: str) -> list[dict]:
     """Extracts the minimum normalized transaction fields from a CSV statement."""
     rows = []

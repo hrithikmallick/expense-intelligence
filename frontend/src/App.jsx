@@ -1,8 +1,8 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import {
-  AlertCircle, ArrowLeft, ArrowRight, Bot, Check, CheckCircle2, CreditCard,
-  LayoutDashboard, Lightbulb, LogOut, Menu, Receipt, ReceiptText, RefreshCw, Repeat,
-  Search, Send, Shield, Sparkles, TrendingDown, TrendingUp, Upload, Wallet,
+  AlertCircle, ArrowLeft, ArrowRight, Bot, Check, CheckCircle2, CreditCard, FileUp,
+  LayoutDashboard, Lightbulb, LogOut, Mail, Menu, Receipt, ReceiptText, RefreshCw, Repeat,
+  Search, Send, Shield, Sparkles, TrendingDown, TrendingUp, Unlink, Upload, Wallet,
 } from "lucide-react";
 import {
   Button, Card, EmptyState, FormSection, Input, Modal, PageContainer, PageHeader,
@@ -17,7 +17,7 @@ const REVIEW_THRESHOLD = 0.8;
 const NAV = [
   { id: "dashboard", label: "Dashboard", icon: LayoutDashboard, group: "Overview" },
   { id: "transactions", label: "Transactions", icon: ReceiptText, group: "Money" },
-  { id: "upload", label: "Import statement", icon: Upload, group: "Money" },
+  { id: "upload", label: "Import data", icon: Upload, group: "Money" },
   { id: "assistant", label: "Assistant", icon: Bot, group: "Intelligence" },
 ];
 
@@ -400,6 +400,7 @@ function TransactionsView({ transactions, loading, edits, onEdit, onSave, saving
 /* --------------------------------------------------------- import flow ---- */
 
 const IMPORT_STEPS = ["Choose file", "Review", "Done"];
+const ACCEPTED = [".csv", ".pdf"];
 
 async function readCsvOutline(file) {
   /* Header and row count only. Amounts stay the backend's job, so this preview can
@@ -410,6 +411,96 @@ async function readCsvOutline(file) {
   return { columns, rows: Math.max(lines.length - 1, 0) };
 }
 
+function readOauthResult() {
+  /* The Gmail callback redirects back with ?gmail=connected or ?gmail_error=...
+     Consume it once, then strip it so a refresh does not repeat the message. */
+  const params = new URLSearchParams(window.location.search);
+  const error = params.get("gmail_error");
+  const connected = params.get("gmail") === "connected";
+  if (error || connected) {
+    window.history.replaceState({}, "", `${window.location.pathname}${window.location.hash}`);
+  }
+  return { error: error || "", connected };
+}
+
+function GmailCard() {
+  const [state, setState] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [justConnected, setJustConnected] = useState(false);
+
+  const refresh = useCallback(async () => {
+    const response = await api("/gmail/status").catch(() => null);
+    if (response?.ok) setState(await response.json());
+    else setState({ status: "disconnected" });
+  }, []);
+
+  useEffect(() => {
+    const result = readOauthResult();
+    if (result.error) setError(result.error);
+    if (result.connected) setJustConnected(true);
+    refresh();
+  }, [refresh]);
+
+  async function connect() {
+    setBusy(true);
+    setError("");
+    setJustConnected(false);
+    const response = await api("/gmail/connect").catch(() => null);
+    setBusy(false);
+    if (!response) return setError("Cannot reach the backend on port 8000.");
+    const payload = await response.json();
+    if (!response.ok) return setError(detailText(payload.detail));
+    window.location.href = payload.authorization_url;
+  }
+
+  async function disconnect() {
+    setBusy(true);
+    setError("");
+    const response = await api("/gmail/disconnect", { method: "DELETE" }).catch(() => null);
+    setBusy(false);
+    if (!response?.ok) return setError("Could not disconnect Gmail. Try again.");
+    await refresh();
+  }
+
+  const connected = state?.status === "connected";
+
+  return (
+    <Card
+      title="Gmail"
+      icon={Mail}
+      description="Read-only access, used only to find finance-related email."
+      actions={state && <StatusBadge tone={connected ? "success" : "neutral"}>{connected ? "Connected" : "Not connected"}</StatusBadge>}
+    >
+      {!state ? (
+        <SkeletonRows count={1} />
+      ) : connected ? (
+        <>
+          <dl className="summaryList">
+            <div className="summaryRow"><dt>Account</dt><dd>{state.email}</dd></div>
+            <div className="summaryRow"><dt>Scope</dt><dd><span className="chip">gmail.readonly</span></dd></div>
+          </dl>
+          <div className="wizardFoot">
+            <span />
+            <Button variant="danger" icon={Unlink} loading={busy} onClick={disconnect}>Disconnect Gmail</Button>
+          </div>
+        </>
+      ) : (
+        <EmptyState
+          icon={Mail}
+          title="Gmail is not connected"
+          description="Connect to let the platform find bank alerts, invoices, and subscription email. It can never send or delete mail."
+          action={<Button icon={Mail} loading={busy} onClick={connect}>Connect Gmail</Button>}
+        />
+      )}
+      {justConnected && !error && (
+        <p className="alert tone-success"><CheckCircle2 size={15} />Gmail connected successfully.</p>
+      )}
+      {error && <p className="alert tone-danger" role="alert"><AlertCircle size={15} />{error}</p>}
+    </Card>
+  );
+}
+
 function ImportView({ onImported, onGoto }) {
   const [step, setStep] = useState(0);
   const [file, setFile] = useState(null);
@@ -418,17 +509,20 @@ function ImportView({ onImported, onGoto }) {
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState(null);
   const [dragging, setDragging] = useState(false);
+  const isPdf = !!file && file.name.toLowerCase().endsWith(".pdf");
+  const imported = result?.records_imported ?? 0;
 
   async function pick(chosen) {
     setError("");
     if (!chosen) return;
-    if (!chosen.name.toLowerCase().endsWith(".csv")) {
+    const name = chosen.name.toLowerCase();
+    if (!ACCEPTED.some((extension) => name.endsWith(extension))) {
       setFile(null);
       setOutline(null);
-      return setError("This import supports CSV statements. PDF and Excel are not accepted yet.");
+      return setError("This import supports CSV and PDF statements. Excel is not accepted yet.");
     }
     setFile(chosen);
-    setOutline(await readCsvOutline(chosen).catch(() => null));
+    setOutline(name.endsWith(".csv") ? await readCsvOutline(chosen).catch(() => null) : null);
     setStep(1);
   }
 
@@ -459,15 +553,17 @@ function ImportView({ onImported, onGoto }) {
     <PageContainer>
       <PageHeader
         eyebrow="Money"
-        title="Import statement"
-        description="Bring in a CSV statement. Nothing is saved until you confirm on the review step."
+        title="Import data"
+        description="Upload a statement or connect Gmail. Nothing is saved until you confirm."
       />
 
-      <Card>
+      <GmailCard />
+
+      <Card title="Upload a statement" icon={FileUp}>
         <Stepper steps={IMPORT_STEPS} current={step} />
 
         {step === 0 && (
-          <FormSection title="Choose your file" description="CSV only for now, with date, merchant or description, and amount columns.">
+          <FormSection title="Choose your file" description="CSV with date, merchant or description, and amount columns, or a text-based PDF statement.">
             <label
               className={`dropzone ${dragging ? "dragging" : ""}`}
               onDragOver={(event) => { event.preventDefault(); setDragging(true); }}
@@ -475,9 +571,9 @@ function ImportView({ onImported, onGoto }) {
               onDrop={(event) => { event.preventDefault(); setDragging(false); pick(event.dataTransfer.files?.[0]); }}
             >
               <span className="dropIcon"><Upload size={19} /></span>
-              <strong>Drop a CSV here, or browse</strong>
+              <strong>Drop a CSV or PDF here, or browse</strong>
               <span className="muted small">Maximum one statement at a time</span>
-              <input type="file" accept=".csv" onChange={(event) => pick(event.target.files?.[0])} />
+              <input type="file" accept=".csv,.pdf" onChange={(event) => pick(event.target.files?.[0])} />
             </label>
             {error && <p className="alert tone-danger" role="alert"><AlertCircle size={15} />{error}</p>}
           </FormSection>
@@ -487,16 +583,27 @@ function ImportView({ onImported, onGoto }) {
           <FormSection title="Review before importing" description="Check this is the right file. The backend parses and validates every amount on import.">
             <dl className="summaryList">
               <div className="summaryRow"><dt>File</dt><dd>{file?.name}</dd></div>
+              <div className="summaryRow"><dt>Type</dt><dd>{isPdf ? "PDF statement" : "CSV statement"}</dd></div>
               <div className="summaryRow"><dt>Size</dt><dd>{((file?.size || 0) / 1024).toFixed(1)} KB</dd></div>
-              <div className="summaryRow"><dt>Data rows</dt><dd>{outline ? outline.rows : "Could not read"}</dd></div>
-              <div className="summaryRow">
-                <dt>Columns detected</dt>
-                <dd>
-                  {outline?.columns.length
-                    ? <span className="chipRow">{outline.columns.map((column) => <span className="chip" key={column}>{column}</span>)}</span>
-                    : "Could not read the header row"}
-                </dd>
-              </div>
+              {isPdf ? (
+                <div className="summaryRow">
+                  <dt>Extraction</dt>
+                  <dd>Text is read from the PDF on the server. Rows that do not look like
+                    transactions are skipped.</dd>
+                </div>
+              ) : (
+                <>
+                  <div className="summaryRow"><dt>Data rows</dt><dd>{outline ? outline.rows : "Could not read"}</dd></div>
+                  <div className="summaryRow">
+                    <dt>Columns detected</dt>
+                    <dd>
+                      {outline?.columns.length
+                        ? <span className="chipRow">{outline.columns.map((column) => <span className="chip" key={column}>{column}</span>)}</span>
+                        : "Could not read the header row"}
+                    </dd>
+                  </div>
+                </>
+              )}
             </dl>
             {error && <p className="alert tone-danger" role="alert"><AlertCircle size={15} />{error}</p>}
             <p className="alert tone-info"><Shield size={15} />Duplicate transactions are detected automatically, so re-importing a period will not double-count.</p>
@@ -505,13 +612,23 @@ function ImportView({ onImported, onGoto }) {
 
         {step === 2 && (
           <EmptyState
-            icon={CheckCircle2}
-            title={`Imported ${result?.records_imported ?? 0} transaction${result?.records_imported === 1 ? "" : "s"}`}
-            description={file?.name ? `From ${file.name}. Duplicates were flagged and excluded from totals.` : undefined}
+            icon={imported ? CheckCircle2 : AlertCircle}
+            title={imported
+              ? `Imported ${imported} transaction${imported === 1 ? "" : "s"}`
+              : "No transactions were recognised"}
+            description={imported
+              ? `From ${file?.name}. Duplicates were flagged and excluded from totals.`
+              : `${file?.name} was read, but no rows looked like transactions. ${isPdf
+                  ? "This statement layout is not supported by the parser yet."
+                  : "Check the file has date, merchant or description, and amount columns."}`}
             action={
               <div className="pageHeaderActions">
-                <Button icon={ReceiptText} onClick={() => onGoto("transactions")}>View transactions</Button>
-                <Button variant="outline" icon={RefreshCw} onClick={restart}>Import another</Button>
+                {imported > 0 && (
+                  <Button icon={ReceiptText} onClick={() => onGoto("transactions")}>View transactions</Button>
+                )}
+                <Button variant={imported ? "outline" : "primary"} icon={RefreshCw} onClick={restart}>
+                  Import another
+                </Button>
               </div>
             }
           />

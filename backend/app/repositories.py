@@ -111,6 +111,110 @@ def purge_expired_sessions() -> int:
         return conn.execute("delete from sessions where expires_at <= now()").rowcount
 
 
+# --- connected accounts -------------------------------------------------------
+
+
+def upsert_connected_account(
+    user_id: str,
+    provider: str,
+    provider_account_id: str,
+    email: str,
+    scopes: list[str],
+    encrypted_refresh_token: str,
+    access_token_expires_at: datetime | None,
+) -> dict:
+    with connect() as conn:
+        account = conn.execute(
+            """
+            insert into connected_accounts
+            (id, user_id, provider, provider_account_id, email, scopes, status)
+            values (%s, %s, %s, %s, %s, %s, 'connected')
+            on conflict (user_id, provider, provider_account_id)
+            do update set email = excluded.email, scopes = excluded.scopes,
+                          status = 'connected', updated_at = now()
+            returning *
+            """,
+            (str(uuid4()), user_id, provider, provider_account_id, email, scopes),
+        ).fetchone()
+        conn.execute(
+            """
+            insert into oauth_tokens
+            (id, connected_account_id, encrypted_refresh_token, access_token_expires_at)
+            values (%s, %s, %s, %s)
+            on conflict (connected_account_id)
+            do update set encrypted_refresh_token = excluded.encrypted_refresh_token,
+                          access_token_expires_at = excluded.access_token_expires_at,
+                          updated_at = now()
+            """,
+            (str(uuid4()), account["id"], encrypted_refresh_token, access_token_expires_at),
+        )
+        return account
+
+
+def connected_account_status(user_id: str, provider: str) -> dict:
+    with connect() as conn:
+        account = conn.execute(
+            """
+            select id, email, status, scopes, updated_at
+            from connected_accounts
+            where user_id = %s and provider = %s
+            order by updated_at desc
+            limit 1
+            """,
+            (user_id, provider),
+        ).fetchone()
+    return account or {"status": "disconnected"}
+
+
+def disconnect_connected_account(user_id: str, provider: str) -> bool:
+    with connect() as conn:
+        return (
+            conn.execute(
+                """
+                update connected_accounts
+                set status = 'disconnected', updated_at = now()
+                where user_id = %s and provider = %s and status = 'connected'
+                """,
+                (user_id, provider),
+            ).rowcount
+            > 0
+        )
+
+
+def add_uploaded_document(user_id: str, filename: str, mime_type: str, source_type: str) -> dict:
+    with connect() as conn:
+        return conn.execute(
+            """
+            insert into uploaded_documents
+            (id, user_id, source_type, filename, mime_type)
+            values (%s, %s, %s, %s, %s)
+            returning *
+            """,
+            (str(uuid4()), user_id, source_type, filename, mime_type),
+        ).fetchone()
+
+
+def complete_uploaded_document(document_id: str, user_id: str) -> dict | None:
+    return set_uploaded_document_status(document_id, user_id, "completed")
+
+
+def fail_uploaded_document(document_id: str, user_id: str) -> dict | None:
+    return set_uploaded_document_status(document_id, user_id, "failed")
+
+
+def set_uploaded_document_status(document_id: str, user_id: str, status: str) -> dict | None:
+    with connect() as conn:
+        return conn.execute(
+            """
+            update uploaded_documents
+            set processing_status = %s, updated_at = now()
+            where id = %s and user_id = %s
+            returning *
+            """,
+            (status, document_id, user_id),
+        ).fetchone()
+
+
 # --- transactions -------------------------------------------------------------
 
 
@@ -174,7 +278,7 @@ def list_jobs(user_id: str) -> list[dict]:
         )
 
 
-def insert_transactions(user_id: str, rows: list[dict]) -> int:
+def insert_transactions(user_id: str, rows: list[dict], source_id: str | None = None) -> int:
     with connect() as conn:
         for row in rows:
             conn.execute(
@@ -192,7 +296,7 @@ def insert_transactions(user_id: str, rows: list[dict]) -> int:
                     row["merchant"],
                     row["amount"],
                     row["category"],
-                    row["source"],
+                    source_id or row["source"],
                     row["confidence"],
                 ),
             )

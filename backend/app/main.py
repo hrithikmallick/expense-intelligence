@@ -1,6 +1,7 @@
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from typing import Annotated, Any
+from urllib.parse import quote
 
 from fastapi import Cookie, FastAPI, File, HTTPException, Response, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
@@ -14,17 +15,26 @@ from app.auth import (
     clear_session_cookie,
     set_session_cookie,
 )
-from app.config import frontend_url, seed_demo_data
+from app.config import cookie_secure, frontend_url, seed_demo_data
 from app.db import run_migrations
+from app.documents.pdf import parse_pdf_statement
+from app.google.gmail import GMAIL_READONLY_SCOPE
+from app.google.gmail import authorization_url as gmail_authorization_url
+from app.google.gmail import refresh_token as gmail_refresh_token
 from app.google.sso import authorization_url, verified_profile
 from app.repositories import (
     add_ingestion_job,
+    add_uploaded_document,
     complete_ingestion_job,
+    complete_uploaded_document,
+    connected_account_status,
     create_session,
     create_user,
     dashboard_summary,
     delete_session,
+    disconnect_connected_account,
     fail_ingestion_job,
+    fail_uploaded_document,
     get_or_create_google_user,
     insert_transactions,
     list_conversations,
@@ -37,11 +47,18 @@ from app.repositories import (
     seed_demo,
     subscriptions,
     update_transaction,
+    upsert_connected_account,
     user_by_email,
 )
 from app.schemas import ChatRequest, Credentials, RegisterRequest, TransactionUpdate
-from app.security import hash_password, new_session_token, token_fingerprint, verify_password
-from app.services.parsing import parse_csv_statement
+from app.security import (
+    encrypt_token,
+    hash_password,
+    new_session_token,
+    token_fingerprint,
+    verify_password,
+)
+from app.services.parsing import decode_csv, parse_csv_statement
 
 
 @asynccontextmanager
@@ -147,6 +164,73 @@ def me(user: CurrentUser) -> dict:
     return user
 
 
+# --- Gmail connection ---------------------------------------------------------
+
+
+def gmail_return_url(query: str) -> str:
+    """Query has to precede the fragment, or the browser keeps it inside the hash."""
+    return f"{frontend_url().rstrip('/')}/?{query}#upload"
+
+
+@app.get("/gmail/connect")
+def gmail_connect(response: Response, _: CurrentUser) -> dict:
+    url, state = gmail_authorization_url()
+    response.set_cookie(
+        "gmail_oauth_state",
+        state,
+        max_age=600,
+        httponly=True,
+        secure=cookie_secure(),
+        samesite="lax",
+        path="/",
+    )
+    return {"authorization_url": url}
+
+
+@app.get("/gmail/callback")
+def gmail_callback(
+    code: str,
+    state: str,
+    user: CurrentUser,
+    gmail_oauth_state: Annotated[str | None, Cookie()] = None,
+) -> RedirectResponse:
+    # This is a browser navigation, so every outcome has to land the user back in the
+    # app with something readable rather than raising JSON at them.
+    try:
+        if not gmail_oauth_state or gmail_oauth_state != state:
+            raise HTTPException(status_code=400, detail="Invalid Gmail connection state")
+        token, expires_at = gmail_refresh_token(code)
+        if not token:
+            raise HTTPException(
+                status_code=400,
+                detail="Google did not return a Gmail refresh token. Try connecting again.",
+            )
+        upsert_connected_account(
+            user["id"],
+            "gmail",
+            user["email"],
+            user["email"],
+            [GMAIL_READONLY_SCOPE],
+            encrypt_token(token),
+            expires_at,
+        )
+        redirect = RedirectResponse(gmail_return_url("gmail=connected"))
+    except HTTPException as exc:
+        redirect = RedirectResponse(gmail_return_url(f"gmail_error={quote(str(exc.detail))}"))
+    redirect.delete_cookie("gmail_oauth_state", path="/")
+    return redirect
+
+
+@app.get("/gmail/status")
+def gmail_status(user: CurrentUser) -> dict:
+    return connected_account_status(user["id"], "gmail")
+
+
+@app.delete("/gmail/disconnect", status_code=204)
+def gmail_disconnect(user: CurrentUser) -> None:
+    disconnect_connected_account(user["id"], "gmail")
+
+
 # --- transactions -------------------------------------------------------------
 
 
@@ -170,17 +254,33 @@ def patch_transaction(transaction_id: str, payload: TransactionUpdate, user: Cur
 async def upload_statement(
     user: CurrentUser, file: Annotated[UploadFile, File()]
 ) -> dict[str, Any]:
-    if not file.filename or not file.filename.lower().endswith(".csv"):
-        raise HTTPException(status_code=400, detail="MVP upload supports CSV statements first")
+    if not file.filename:
+        raise HTTPException(status_code=400, detail="Upload requires a filename")
+    filename = file.filename.lower()
+    if not (filename.endswith(".csv") or filename.endswith(".pdf")):
+        raise HTTPException(status_code=400, detail="Upload supports CSV or PDF statements")
     job_id = add_ingestion_job(user["id"], file.filename)
+    document = add_uploaded_document(
+        user["id"],
+        file.filename,
+        file.content_type or "application/octet-stream",
+        "upload",
+    )
     try:
-        rows = parse_csv_statement((await file.read()).decode("utf-8-sig"), file.filename)
-        count = insert_transactions(user["id"], rows)
+        content = await file.read()
+        if filename.endswith(".csv"):
+            rows = parse_csv_statement(decode_csv(content), file.filename)
+        else:
+            rows = parse_pdf_statement(content, file.filename)
+        count = insert_transactions(user["id"], rows, document["id"])
     except Exception:
         fail_ingestion_job(job_id, user["id"])
+        fail_uploaded_document(document["id"], user["id"])
         raise
+    document = complete_uploaded_document(document["id"], user["id"])
     return {
         "job": complete_ingestion_job(job_id, user["id"], count),
+        "document": document,
         "records_imported": count,
     }
 

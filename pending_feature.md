@@ -6,8 +6,8 @@ Everything in `feature_usecase.md` that is **not built**, **partially built**, o
 Section numbers refer to `feature_usecase.md`. Implementation status was read from the
 code, not from `implementation_plan.md`.
 
-Current validation baseline: `ruff` clean, `pytest` 46 passed 0 skipped,
-`npm run build` passes, migrations `001`–`003` applied, agent verified live against
+Current validation baseline: `ruff` clean, `pytest` 56 passed 0 skipped,
+`npm run build` passes, migrations `001`–`005` applied, agent verified live against
 Ollama `qwen3:4b`.
 
 ---
@@ -22,7 +22,7 @@ These exist in code and could be wrong. Cheapest wins on this page.
 | Whole UI in a browser | `npm run build` passes and the API is curl-verified, but nobody has clicked through login → upload → correct a transaction → chat. |
 | `services/parsing.py` | **Zero test coverage.** No test touches `parse_csv_statement`, `parse_date`, or `parse_amount`. This is the path that turns a statement into money figures. |
 | `services/intelligence.py` | **Zero test coverage.** `normalize_merchant`, `categorize`, and `duplicate_key` are untested. |
-| Non-CSV upload rejection | No test asserts the `400` for a `.pdf` or `.xlsx` upload. |
+| Non-CSV upload rejection | `.xlsx` rejection is tested; other unsupported types are still not exhaustively tested. |
 | Duplicate detection | `mark_duplicates` has no test at all. |
 | Migration runner idempotency | No test proves a second run is a no-op, or that a failed migration rolls back cleanly. |
 | Session expiry | `expires_at` is enforced in SQL but no test advances time to prove an expired session is rejected. |
@@ -33,8 +33,9 @@ These exist in code and could be wrong. Cheapest wins on this page.
 
 ### Data sources (§4)
 
-- **Gmail connection (§4.1).** No OAuth, no token storage, no encryption, no email
-  search, no disconnect. Nothing exists.
+- **Gmail finance fetch (§4.1).** Gmail OAuth connect/status/disconnect exists with
+  encrypted refresh-token storage, but email search, attachment fetch, reconnect
+  recovery, and UI wiring are not built yet.
 - **Bank statement upload (§4.3).** No distinction between expense, income, transfer,
   refund, or reversal. Self-transfers would count as spending.
 - **Invoice and receipt upload (§4.4).** No image or PDF handling, no line-item
@@ -82,10 +83,11 @@ These exist in code and could be wrong. Cheapest wins on this page.
 
 ### Statement upload and extraction (§4.2, §6)
 
-Works: CSV only, deterministic, with a per-file ingestion job.
+Works: CSV and first-pass PDF upload, deterministic, with a per-file ingestion job.
 
 Missing:
-- **PDF parsing.** Rejected with a `400`. This is in the MVP scope.
+- **PDF parsing depth.** A generic deterministic parser exists, but it is not
+  issuer-specific and will miss many real statement layouts.
 - **Excel parsing.** Also rejected, despite being listed.
 - **Issuer-specific parsers.** One generic column-mapping parser handles everything.
 - **LLM fallback** for unclear structure, and the required validation of any
@@ -232,9 +234,8 @@ retry, and the "reconnect Gmail" path.
 Exists: `users`, `sessions`, `transactions`, `ingestion_jobs`, `conversations`,
 `messages`, `schema_migrations`.
 
-Missing: `financial_accounts`, `data_sources`, `uploaded_documents`,
-`transaction_sources`, `merchants`, `categories`, `budgets`, `subscriptions`, `bills`,
-`refunds`, `insights`.
+Missing: `financial_accounts`, `data_sources`, `transaction_sources`, `merchants`,
+`categories`, `budgets`, `subscriptions`, `bills`, `refunds`, `insights`.
 
 `subscriptions` and `insights` are computed on every read rather than stored, which is
 why no history or trend over them is possible.
@@ -245,10 +246,9 @@ why no history or trend over them is possible.
 
 Of the MVP list, still missing:
 
-- PDF statement parsing
-- Gmail connection with read-only access
 - Identifying financial emails and statement attachments
 - Credit-card due-date extraction
+- UI wiring for Gmail connect
 
 Everything else on the §32 list is in place.
 
@@ -259,12 +259,12 @@ Everything else on the §32 list is in place.
 | Demo step | Status |
 |---|---|
 | Log in | Works |
-| Upload a credit-card statement | CSV only, not a real PDF statement |
+| Upload a credit-card statement | CSV and first-pass PDF support |
 | Extract transactions | Works |
 | Show total and category breakdown | Works |
 | Detect recurring payments | Works, but frequency is always "Monthly" |
 | Ask how much was spent on food | Works, correct figure from a tool |
-| Connect Gmail | **Not built** |
+| Connect Gmail | Backend OAuth flow built; UI wiring still pending |
 | Identify a credit-card bill email | **Not built** |
 | Show due date and total due | **Not built** |
 

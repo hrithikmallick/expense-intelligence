@@ -49,5 +49,15 @@ def google_auth_redirect_uri() -> str:
 
 
 @lru_cache
+def google_gmail_redirect_uri() -> str:
+    return getenv("GOOGLE_GMAIL_REDIRECT_URI", "http://localhost:8000/gmail/callback")
+
+
+@lru_cache
+def oauth_token_key() -> str:
+    return getenv("OAUTH_TOKEN_KEY", "")
+
+
+@lru_cache
 def frontend_url() -> str:
     return getenv("FRONTEND_URL", "http://localhost:5173")

@@ -2,8 +2,8 @@
 
 ## Status at a Glance (2026-08-10)
 
-Validation right now: `ruff` clean, `pytest` 46 passed 0 skipped, `npm run build`
-passes, migrations `001`–`003` applied, agent verified live on Ollama `qwen3:4b`.
+Validation right now: `ruff` clean, `pytest` 56 passed 0 skipped, `npm run build`
+passes, migrations `001`–`005` applied, agent verified live on Ollama `qwen3:4b`.
 
 | # | Step | State |
 |---|------|-------|
@@ -12,10 +12,10 @@ passes, migrations `001`–`003` applied, agent verified live on Ollama `qwen3:4
 | 2 | Dashboard incl. month comparison | Done |
 | 3 | Safe query/tool layer | Done |
 | 4 | Google SSO login | Implemented, callback unit-tested, browser callback pending |
-| 5 | Gmail connect + permission flow | **Not started** |
+| 5 | Gmail connect + permission flow | Done, backend-tested |
 | 6 | Gmail finance email fetch | **Not started** |
-| 7 | Uploaded document storage | **Not started** |
-| 8 | PDF statement parsing | **Not started** |
+| 7 | Uploaded document storage | Metadata table done; local file storage deferred |
+| 8 | PDF statement parsing | First deterministic parser done |
 | 9 | Credit-card bill tracking | **Not started** |
 | 10 | LLM factory | Done |
 | 11 | Agno agent layer | Done, verified live |
@@ -35,8 +35,9 @@ Immediate follow-ups, small:
 Next substantial step is **4, Google SSO**, which needs real
 `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` from a Google Cloud project.
 
-The MVP scope in `feature_usecase.md` §32 is not yet met. Still missing from it: PDF
-statement parsing, Gmail ingestion, and credit-card due-date extraction.
+The MVP scope in `feature_usecase.md` §32 is not yet met. Still missing from it:
+Gmail message/attachment fetch, credit-card due-date extraction, and background
+processing.
 
 ## Plan Review (2026-08-07)
 
@@ -210,6 +211,34 @@ which reports the `tools` capability. It works. Three defects surfaced.
   test are in and the suite passes, but the model was not re-asked after the restart.
   Re-run the subscription question and check the answer contains no `$`.
 - The UI has still not been exercised in a browser, only built.
+
+### Gmail connect and PDF upload — completed 2026-08-10
+
+- Added separate Gmail read-only OAuth flow:
+  - `GET /gmail/connect`
+  - `GET /gmail/callback`
+  - `GET /gmail/status`
+  - `DELETE /gmail/disconnect`
+- Kept Gmail scope separate from Google SSO.
+- Added encrypted refresh-token storage using `OAUTH_TOKEN_KEY`.
+- Added migrations for:
+  - `connected_accounts`
+  - `oauth_tokens`
+  - `uploaded_documents`
+- Added PDF upload support to the existing `/uploads/statements` endpoint.
+- Added deterministic PDF text extraction with `pdfplumber`.
+- PDF-imported transactions use lower confidence so the existing review UI catches them.
+- Verified:
+  - `uv run ruff check .`
+  - `uv run pytest -q` — 56 passed.
+  - `npm run build`
+
+Still pending for this slice:
+
+- Gmail message search and PDF attachment fetch.
+- Local file storage for uploaded documents.
+- Credit-card bill/due-date extraction.
+- Celery/Redis background processing.
 
 #### Operational notes
 
