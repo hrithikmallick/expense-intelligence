@@ -34,6 +34,7 @@ from app.repositories import (
 from app.schemas import ChatRequest, Credentials, RegisterRequest, TransactionUpdate
 from app.security import hash_password, new_session_token, token_fingerprint, verify_password
 from app.services.parsing import parse_csv_statement
+from app.tools.financial import TransactionFilters, calculate_spending, search_transactions
 
 
 @asynccontextmanager
@@ -159,12 +160,14 @@ def get_subscriptions(user: CurrentUser) -> list[dict]:
 def chat(payload: ChatRequest, user: CurrentUser) -> dict:
     message = payload.message.lower()
     category = "Food and Dining" if "food" in message else None
-    rows = list_transactions(user["id"], category=category)
-    total = sum(row["amount"] for row in rows)
+    filters = TransactionFilters(category=category)
+    result = calculate_spending(user["id"], filters)
+    rows = search_transactions(user["id"], filters)
     return {
         "answer": (
-            f"You spent INR {total:,.2f} on {category or 'matching transactions'}. "
-            f"This is based on {len(rows)} verified transaction(s) from the backend."
+            f"You spent INR {result['total']:,.2f} on {category or 'matching transactions'}. "
+            f"This is based on {result['transaction_count']} verified transaction(s) "
+            "from the backend."
         ),
         "tool_used": "calculate_spending",
         "transactions": rows[:5],

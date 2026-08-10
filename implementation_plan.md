@@ -46,6 +46,22 @@ Still pending for this slice:
   - `uv run pytest -q` — 24 passed.
   - `npm run build`
 
+### Safe backend tool/query layer — completed 2026-08-10
+
+- Added typed `TransactionFilters`.
+- Added safe, parameterized backend tool functions:
+  - `calculate_spending`
+  - `search_transactions`
+  - `get_category_breakdown`
+  - `get_merchant_breakdown`
+  - `find_subscriptions`
+- Kept LLM and Agno out of this layer.
+- Updated placeholder `/agent/chat` to call `calculate_spending` instead of doing inline totals.
+- Added tests for filtering, spending calculation, breakdowns, and subscription lookup.
+- Verified:
+  - `uv run ruff check .`
+  - `uv run pytest -q` — 28 passed.
+
 ### Authentication and per-user ownership — completed 2026-08-07
 
 - Added a stdlib SQL migration runner (`app/db.py: run_migrations`) plus
@@ -165,6 +181,7 @@ remainder is renumbered below with the plan-review corrections applied.
      The agent supplies the parameters later, so nothing here gets thrown away.
    - Start with category, merchant, amount, and date-range filters.
    - Never generate SQL from the LLM.
+   - Done for the initial transaction/subscription tools.
 
 4. Add credit-card bill tracking.
    - Start with manually parsed/uploaded statement fields.
