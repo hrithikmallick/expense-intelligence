@@ -217,14 +217,45 @@ def update_transaction(transaction_id: str, user_id: str, payload: dict) -> dict
 def dashboard_summary(user_id: str) -> dict:
     rows = list_transactions(user_id)
     by_category = totals(rows, "category")
+    month = month_totals(user_id)
     return {
         "total_spending": sum(row["amount"] for row in rows),
+        "current_month_spending": month["current"],
+        "previous_month_spending": month["previous"],
+        "month_over_month_difference": month["current"] - month["previous"],
         "transaction_count": len(rows),
         "category_breakdown": by_category,
         "merchant_breakdown": totals(rows, "merchant"),
         "recent_transactions": rows[:5],
         "smart_insights": insights(by_category, subscriptions(user_id)),
     }
+
+
+def month_totals(user_id: str) -> dict[str, Decimal]:
+    """Returns current and previous calendar-month expense totals."""
+    with connect() as conn:
+        row = conn.execute(
+            """
+            with bounds as (
+              select date_trunc('month', current_date)::date as current_start,
+                     (
+                       date_trunc('month', current_date) - interval '1 month'
+                     )::date as previous_start
+            )
+            select
+              coalesce(sum(amount) filter (
+                where transaction_date >= bounds.current_start
+              ), 0) as current,
+              coalesce(sum(amount) filter (
+                where transaction_date >= bounds.previous_start
+                  and transaction_date < bounds.current_start
+              ), 0) as previous
+            from transactions, bounds
+            where user_id = %s and not is_duplicate
+            """,
+            (user_id,),
+        ).fetchone()
+    return {"current": row["current"], "previous": row["previous"]}
 
 
 def totals(rows: list[dict], key: str) -> dict[str, Decimal]:

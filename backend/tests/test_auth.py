@@ -110,3 +110,16 @@ def test_dashboard_totals_only_count_the_current_user(client: TestClient, accoun
     assert float(summary["total_spending"]) == pytest.approx(
         sum(float(txn["amount"]) for txn in transactions)
     )
+
+
+def test_dashboard_includes_month_comparison(client: TestClient, account):
+    register(client, account)
+    summary = client.get("/dashboard/summary").json()
+    assert {
+        "current_month_spending",
+        "previous_month_spending",
+        "month_over_month_difference",
+    } <= set(summary)
+    assert float(summary["month_over_month_difference"]) == pytest.approx(
+        float(summary["current_month_spending"]) - float(summary["previous_month_spending"])
+    )

@@ -182,7 +182,19 @@ function Workspace({ user, onSignedOut }) {
 
         <section id="dashboard" className="metrics">
           <div className="metric">
-            <span>Total spending</span>
+            <span>This month</span>
+            <strong>{currency(summary?.current_month_spending)}</strong>
+          </div>
+          <div className="metric">
+            <span>Previous month</span>
+            <strong>{currency(summary?.previous_month_spending)}</strong>
+          </div>
+          <div className="metric">
+            <span>Month change</span>
+            <strong>{currency(summary?.month_over_month_difference)}</strong>
+          </div>
+          <div className="metric">
+            <span>All spending</span>
             <strong>{currency(summary?.total_spending)}</strong>
           </div>
           <div className="metric">
@@ -207,6 +219,13 @@ function Workspace({ user, onSignedOut }) {
           </div>
 
           <div className="panel">
+            <h2>Merchant Breakdown</h2>
+            {Object.entries(summary?.merchant_breakdown || {}).slice(0, 6).map(([name, value]) => (
+              <div className="bar" key={name}>
+                <span>{name}</span>
+                <strong>{currency(value)}</strong>
+              </div>
+            ))}
             <h2>Smart Insights</h2>
             {(summary?.smart_insights || []).map((insight) => <p className="insight" key={insight}>{insight}</p>)}
             <h2>Recurring Payments</h2>

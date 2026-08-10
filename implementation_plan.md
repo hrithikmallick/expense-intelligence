@@ -34,6 +34,18 @@ Still pending for this slice:
 
 - Better success/error feedback per edited row.
 
+### Dashboard improvement — completed 2026-08-10
+
+- Added backend-calculated current month spending.
+- Added backend-calculated previous month spending.
+- Added backend-calculated month-over-month difference.
+- Added merchant breakdown display to the dashboard.
+- Added a test for month comparison fields and arithmetic.
+- Verified:
+  - `uv run ruff check .`
+  - `uv run pytest -q` — 24 passed.
+  - `npm run build`
+
 ### Authentication and per-user ownership — completed 2026-08-07
 
 - Added a stdlib SQL migration runner (`app/db.py: run_migrations`) plus
@@ -146,6 +158,7 @@ remainder is renumbered below with the plan-review corrections applied.
    - Add current-vs-previous month comparison, which the MVP scope requires and the
      dashboard still lacks.
    - Every total stays a backend calculation.
+   - Current-vs-previous month comparison is now done.
 
 3. Build the safe query/tool layer. *(was step 6)*
    - Build this as typed, validated filter functions, not as a keyword text mapper.
