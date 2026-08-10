@@ -27,11 +27,11 @@ agent step, not in Phase 7 hardening.
 - Added inline merchant/category correction controls in the transaction table.
 - Wired the UI to existing user-scoped `PATCH /transactions/{id}`.
 - Added a low-confidence marker for imported transactions with confidence below `0.8`.
+- Added a review-only transaction filter with a low-confidence count.
 - Verified `npm run build` after the frontend change.
 
 Still pending for this slice:
 
-- A dedicated review queue/filter for low-confidence imports.
 - Better success/error feedback per edited row.
 
 ### Authentication and per-user ownership — completed 2026-08-07

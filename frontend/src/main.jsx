@@ -82,6 +82,7 @@ function Workspace({ user, onSignedOut }) {
   const [uploadStatus, setUploadStatus] = useState("");
   const [filter, setFilter] = useState("");
   const [edits, setEdits] = useState({});
+  const [reviewOnly, setReviewOnly] = useState(false);
 
   async function load() {
     const [summaryRes, transactionRes, subscriptionRes] = await Promise.all([
@@ -100,11 +101,12 @@ function Workspace({ user, onSignedOut }) {
   }, []);
 
   const filteredTransactions = useMemo(() => {
-    if (!filter) return transactions;
-    return transactions.filter((txn) =>
-      `${txn.merchant} ${txn.category} ${txn.amount}`.toLowerCase().includes(filter.toLowerCase())
-    );
-  }, [transactions, filter]);
+    const rows = reviewOnly ? transactions.filter((txn) => Number(txn.confidence) < 0.8) : transactions;
+    if (!filter) return rows;
+    return rows.filter((txn) => `${txn.merchant} ${txn.category} ${txn.amount}`.toLowerCase().includes(filter.toLowerCase()));
+  }, [transactions, filter, reviewOnly]);
+
+  const reviewCount = useMemo(() => transactions.filter((txn) => Number(txn.confidence) < 0.8).length, [transactions]);
 
   async function uploadStatement(event) {
     const file = event.target.files?.[0];
@@ -227,7 +229,12 @@ function Workspace({ user, onSignedOut }) {
         <section id="transactions" className="panel">
           <div className="panelHead">
             <h2>Transactions</h2>
-            <label className="search"><Search size={16} /><input value={filter} onChange={(event) => setFilter(event.target.value)} placeholder="Filter" /></label>
+            <div className="tableTools">
+              <button className={reviewOnly ? "toggle active" : "toggle"} onClick={() => setReviewOnly(!reviewOnly)}>
+                Review {reviewCount}
+              </button>
+              <label className="search"><Search size={16} /><input value={filter} onChange={(event) => setFilter(event.target.value)} placeholder="Filter" /></label>
+            </div>
           </div>
           <div className="table">
             {filteredTransactions.map((txn) => (

@@ -24,7 +24,7 @@ aside {
   padding: 24px;
 }
 
-.brand, nav a, .status, .upload, .search, .composer {
+.brand, nav a, .status, .upload, .search, .composer, .tableTools {
   display: flex;
   align-items: center;
   gap: 10px;
@@ -145,7 +145,11 @@ h2 {
 }
 
 .panelHead {
-  grid-template-columns: 1fr 260px;
+  grid-template-columns: 1fr auto;
+}
+
+.tableTools {
+  justify-content: end;
 }
 
 .search {
@@ -248,6 +252,20 @@ button {
   display: grid;
   place-items: center;
   cursor: pointer;
+}
+
+.toggle {
+  width: auto;
+  padding: 0 12px;
+  background: #eaf0e9;
+  color: #244235;
+  font: inherit;
+  font-weight: 700;
+}
+
+.toggle.active {
+  background: #1f6b45;
+  color: white;
 }
 
 .iconButton:disabled {
