@@ -83,6 +83,7 @@ function Workspace({ user, onSignedOut }) {
   const [filter, setFilter] = useState("");
   const [edits, setEdits] = useState({});
   const [reviewOnly, setReviewOnly] = useState(false);
+  const [conversationId, setConversationId] = useState(null);
 
   async function load() {
     const [summaryRes, transactionRes, subscriptionRes] = await Promise.all([
@@ -129,10 +130,16 @@ function Workspace({ user, onSignedOut }) {
     const userMessage = chatInput;
     setChat((items) => [...items, { role: "user", text: userMessage }]);
     setChatInput("");
-    const response = await json("/agent/chat", { message: userMessage });
+    const response = await json("/agent/chat", { message: userMessage, conversation_id: conversationId });
     if (response.status === 401) return onSignedOut();
     const payload = await response.json();
-    setChat((items) => [...items, { role: "assistant", text: payload.answer, tool: payload.tool_used }]);
+    if (!response.ok) {
+      setChat((items) => [...items, { role: "assistant", text: detailText(payload.detail) }]);
+      return;
+    }
+    setConversationId(payload.conversation_id);
+    const tool = (payload.tools_used || []).join(", ");
+    setChat((items) => [...items, { role: "assistant", text: payload.answer, tool }]);
   }
 
   async function signOut() {

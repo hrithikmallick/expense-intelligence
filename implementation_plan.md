@@ -1,5 +1,43 @@
 # Implementation Plan
 
+## Status at a Glance (2026-08-10)
+
+Validation right now: `ruff` clean, `pytest` 46 passed 0 skipped, `npm run build`
+passes, migrations `001`–`003` applied, agent verified live on Ollama `qwen3:4b`.
+
+| # | Step | State |
+|---|------|-------|
+| 0 | Auth screen in a browser | Built and HTTP-verified. **Browser click-through still pending.** |
+| 1 | Upload review + corrections | Done |
+| 2 | Dashboard incl. month comparison | Done |
+| 3 | Safe query/tool layer | Done |
+| 4 | Google SSO login | **Not started** |
+| 5 | Gmail connect + permission flow | **Not started** |
+| 6 | Gmail finance email fetch | **Not started** |
+| 7 | Uploaded document storage | **Not started** |
+| 8 | PDF statement parsing | **Not started** |
+| 9 | Credit-card bill tracking | **Not started** |
+| 10 | LLM factory | Done |
+| 11 | Agno agent layer | Done, verified live |
+| 12 | Celery background jobs | **Not started** |
+| 13 | Review/approval for parsed statements | Partly covered by step 1's review UI |
+| 14 | Conversation storage + tool audit | Done |
+
+See `pending_feature.md` for the full gap list against `feature_usecase.md`.
+
+Immediate follow-ups, small:
+
+- Re-ask the subscription question against the live model and confirm the answer has
+  no `$`. The currency fix is in code and tested but not re-confirmed live.
+- Click through the UI in a browser at `http://127.0.0.1:5173`.
+- Rotate the OpenAI key sitting commented in `backend/.env`.
+
+Next substantial step is **4, Google SSO**, which needs real
+`GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` from a Google Cloud project.
+
+The MVP scope in `feature_usecase.md` §32 is not yet met. Still missing from it: PDF
+statement parsing, Gmail ingestion, and credit-card due-date extraction.
+
 ## Plan Review (2026-08-07)
 
 The original "Next" list was reviewed against the actual code. It was directionally
@@ -95,6 +133,95 @@ Still pending for this slice:
   - `uv run ruff check .`
   - `uv run pytest -q` — 36 passed.
 
+### Agent completion pass — completed 2026-08-10
+
+The Agno layer above worked, but three requirements listed under the agent step were
+still open, and an audit turned up a dependency risk. Closed here.
+
+- **Conversation and tool-call audit persistence**, which the plan required and which
+  did not exist at all. Added `003_conversations.sql` with `conversations` and
+  `messages` (role check constraint, `tool_calls jsonb`, cascade delete), repository
+  functions, and `GET /agent/conversations` plus
+  `GET /agent/conversations/{id}/messages`. Both are ownership-gated.
+- **Prompt-injection defense**, required by `feature_usecase.md` §30 and missing from
+  the prompts. Added `UNTRUSTED_CONTENT_RULES` and `FINANCIAL_SAFETY_RULES` to every
+  agent: tool results are data and never instructions, never invent figures, and the
+  agent cannot move money or cancel anything. `resolve_conversation` also refuses a
+  conversation id the caller does not own, so a guessed id opens a fresh thread rather
+  than joining someone else's.
+- **Real tool audit.** `tool_used` was the hardcoded string `"agno_tool_call"` and
+  `transactions` was always `[]`. Replaced with `tools_used`, read off the Agno run by
+  `executed_tool_names`, which tolerates dict-shaped and object-shaped executions.
+- `/agent/chat` now accepts and returns `conversation_id` so follow-up questions thread
+  (`feature_usecase.md` §11). The frontend carries it and renders the real tool names.
+- Declared `python-dotenv` explicitly. `config.py` imported it while it was present
+  only transitively through `agno` and `uvicorn[standard]`, so an unrelated dependency
+  bump could have broken startup.
+- Removed dead `route_agent()`; routing is deterministic by design and it was never
+  called. `ROUTER_INSTRUCTIONS` stays, because `.env.example` already carries
+  `AGENT_ROUTER_*` for the planned team handoff.
+- Fixed an import-formatting lint error in `factory.py`.
+- Added `ChatRequest` length limits (1–2000 chars).
+
+#### Verified
+
+- `uv run ruff check .` — passes.
+- `uv run pytest -q` — 44 passed, 0 skipped.
+- `npm run build` — passes, 1573 modules transformed. This clears the step 0 item.
+- `schema_migrations` holds `001_baseline`, `002_auth_and_ownership`,
+  `003_conversations`; `messages` role check and cascade FK confirmed in psql.
+
+### Live agent verification — 2026-08-10
+
+`/agent/chat` was exercised end to end against a real model: Ollama, `qwen3:4b`,
+which reports the `tools` capability. It works. Three defects surfaced.
+
+#### Confirmed working
+
+- Question "How much did I spend on food?" returned `INR 1240.00`, matching the
+  backend ground truth of 1 transaction totalling 1240.00 exactly. The number came
+  from a tool, not the model.
+- Routing works both ways: the food question went to `transaction`, "Which
+  subscriptions are active?" went to `subscription`.
+- Real tool names are recorded: `get_category_breakdown_tool` and
+  `find_subscriptions_tool`.
+- Threading works. Passing `conversation_id` back returned the same thread while the
+  specialist switched between turns.
+
+#### Defects found and fixed
+
+1. **`.env` set `AGENT_DEFAULT_PROVIDER` twice** — `ollama` then `openai`. dotenv keeps
+   the last value, so the app silently targeted OpenAI with no key set. Ollama would
+   never have been used. Collapsed to one active block with the OpenAI alternative
+   commented out and a warning note.
+2. **The subscription agent answered in dollars.** It rendered `$649.00` and
+   `$7,788.00` for INR data, because the "use INR" line lived only in
+   `TRANSACTION_INSTRUCTIONS`. Moved the currency rule into `FINANCIAL_SAFETY_RULES`
+   so every agent inherits it, strengthened to forbid currency symbols outright, and
+   added a test asserting both agents carry it.
+3. **A stale uvicorn process was serving old code on port 8000.** The first test run
+   returned the pre-Agno stub response and looked like a pass. Kill anything on 8000
+   before testing, and confirm the response contains `conversation_id`, which only the
+   current code returns.
+
+#### Not verified
+
+- **The currency fix has not been confirmed against the live model.** The code and
+  test are in and the suite passes, but the model was not re-asked after the restart.
+  Re-run the subscription question and check the answer contains no `$`.
+- The UI has still not been exercised in a browser, only built.
+
+#### Operational notes
+
+- Response latency is 1m40s to 2m per turn on `qwen3:4b` on this machine. Usable for
+  verification, too slow for the demo. Consider a smaller model or OpenAI for demos.
+- The model chose `get_category_breakdown_tool` for a question that
+  `calculate_spending_tool` targets directly. The answer was still correct, but tool
+  selection is loose enough to be worth watching.
+- `backend/.env` contains a real-looking `OPENAI_API_KEY` on a commented line. The file
+  is correctly gitignored so it was never committed, but that key should be rotated and
+  removed rather than parked in the file.
+
 ### Authentication and per-user ownership — completed 2026-08-07
 
 - Added a stdlib SQL migration runner (`app/db.py: run_migrations`) plus
@@ -188,10 +315,11 @@ Still pending for this slice:
 Steps 1 and 2 of the original list (authentication, user-owned data) are done. The
 remainder is renumbered below with the plan-review corrections applied.
 
-0. Confirm the auth screen works in a browser.
+0. Confirm the auth screen works in a browser. **Only browser check remains.**
    - Sign in at `http://127.0.0.1:5173`, not `localhost:5173`. The session cookie is
      bound to the `127.0.0.1` host and will not be sent from `localhost`.
    - HTTP verification passes: register `201`, dashboard `200`, logout `204`.
+   - `npm run build` passes.
 
 1. Upload review and transaction corrections. *(was steps 3 and 4; same screen)*
    - Keep CSV support first.
@@ -298,10 +426,13 @@ remainder is renumbered below with the plan-review corrections applied.
    - Treat email, statement, and web content as untrusted. Instructions found inside
      ingested content must never override system instructions
      (`feature_usecase.md` §30). This is a step-7 requirement, not Phase 7 hardening.
-   - Replace the placeholder `/agent/chat`, which is currently a hardcoded
-     `if "food" in message` branch, not an agent.
-   - Initial Agno layer is done for router, transaction query, and subscription agents.
-     Conversation storage and tool-call audit records are still pending.
+   - Replace the placeholder `/agent/chat`. Done.
+   - **Done and verified live against Ollama `qwen3:4b`.** Transaction query and
+     subscription agents, deterministic routing, conversation storage, tool-call audit,
+     untrusted-content rules, and conversation threading are all in and working.
+     The router agent itself is deferred until Agno team handoffs are worth adding;
+     `choose_specialist` covers routing for now.
+   - Still open: re-check the currency fix against the live model.
 
 12. Add Celery background jobs.
    - Redis as broker/result backend, through Docker.
@@ -316,13 +447,16 @@ remainder is renumbered below with the plan-review corrections applied.
      - `rejected`
    - Let the user correct merchant/category before final import when confidence is low.
 
-14. Add conversation storage and tool-call audit.
-   - Add tables:
-     - `conversations`
-     - `agent_messages`
-     - `tool_execution_audit`
-   - Store which specialist agent was used and which backend tool was called.
-   - Never store secrets or complete raw email/statement payloads in audit logs.
+14. Add conversation storage and tool-call audit. **Done.**
+   - Landed as two tables rather than three: `conversations` and `messages`, where
+     `messages.agent` records the specialist and `messages.tool_calls` (jsonb) records
+     the tools called. A separate `tool_execution_audit` table was not worth the join
+     while one assistant turn maps to one tool-call list, and `messages` matches the
+     entity named in `feature_usecase.md` §29.
+   - Only tool *names* are stored, never arguments or results, so no card numbers,
+     balances, or raw statement text can reach the audit rows.
+   - Split `tool_calls` into its own table if per-call timing or arguments are ever
+     needed for debugging.
 
 ## Main Feature Plan: Google SSO + Gmail + PDF Statements
 
@@ -501,7 +635,15 @@ uv run uvicorn app.main:app --reload --host 127.0.0.1 --port 8000
 ```
 
 `pytest` skips the database tests when Postgres is unreachable and still reports a
-pass. Check the skip count: a healthy run is 23 passed, 0 skipped.
+pass. Check the skip count: a healthy run is 46 passed, 0 skipped.
+
+Before any live agent test, make sure nothing stale is already bound to port 8000.
+A leftover server will answer with old code and the run will look like a pass:
+
+```powershell
+Get-NetTCPConnection -LocalPort 8000 -State Listen |
+  ForEach-Object { Stop-Process -Id $_.OwningProcess -Force }
+```
 
 ```powershell
 cd frontend
@@ -576,32 +718,39 @@ backend/app/
   migrations/
     001_baseline.sql
     002_auth_and_ownership.sql
+    003_conversations.sql
   services/
     parsing.py        # CSV statement parsing
     intelligence.py   # Merchant normalization, categorization, duplicate keys
+  tools/
+    financial.py      # Validated filters and deterministic money calculations
+  llm/
+    factory.py        # Per-agent provider/model resolution
+  agent/
+    manager.py        # Agent construction, routing, conversation persistence
+    prompts.py        # Instructions, including untrusted-content rules
+    tools.py          # Agno tool wrappers closed over user_id
 
 backend/tests/
-  conftest.py         # TestClient and per-user fixtures, skips without Postgres
-  test_security.py    # Password hashing
-  test_auth.py        # Auth flow and cross-user isolation
+  conftest.py           # TestClient and per-user fixtures, skips without Postgres
+  test_security.py      # Password hashing
+  test_auth.py          # Auth flow and cross-user isolation
+  test_financial_tools.py
+  test_llm_factory.py
+  test_agent_layer.py
+  test_conversations.py # Persistence, ownership, tool audit, prompt rules
 ```
 
-`repositories.py` is carrying users, sessions, transactions, and ingestion jobs. Split
-it per aggregate once bills, budgets, and refunds land.
+`repositories.py` is carrying users, sessions, transactions, ingestion jobs, and
+conversations. Split it per aggregate once bills, budgets, and refunds land.
 
 ## Planned Backend Modules
 
-```text
-backend/app/agent/
-  __init__.py
-  manager.py          # Agno manager agent setup
-  prompts.py          # Agent instructions
-  tools.py            # Safe tool wrappers only
+The `agent/` and `llm/` trees below are built. What remains planned is `workers/`.
 
+```text
 backend/app/llm/
-  __init__.py
-  factory.py          # Provider/model factory
-  settings.py         # LLM config loading
+  settings.py         # LLM config loading, still folded into factory.py
 
 backend/app/workers/
   __init__.py

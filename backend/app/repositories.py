@@ -2,6 +2,8 @@ from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from uuid import uuid4
 
+from psycopg.types.json import Json
+
 from app.config import session_ttl_hours
 from app.db import connect
 from app.services.intelligence import duplicate_key
@@ -283,6 +285,65 @@ def subscriptions(user_id: str) -> list[dict]:
                 }
             )
     return found
+
+
+# --- conversations ------------------------------------------------------------
+
+
+def create_conversation(user_id: str, title: str) -> str:
+    conversation_id = str(uuid4())
+    with connect() as conn:
+        conn.execute(
+            "insert into conversations (id, user_id, title) values (%s, %s, %s)",
+            (conversation_id, user_id, title[:120]),
+        )
+    return conversation_id
+
+
+def owned_conversation(conversation_id: str, user_id: str) -> dict | None:
+    """Ownership gate: returns None when the conversation belongs to someone else."""
+    with connect() as conn:
+        return conn.execute(
+            "select * from conversations where id = %s and user_id = %s",
+            (conversation_id, user_id),
+        ).fetchone()
+
+
+def add_message(
+    conversation_id: str,
+    role: str,
+    content: str,
+    agent: str | None = None,
+    tool_calls: list | None = None,
+) -> None:
+    with connect() as conn:
+        conn.execute(
+            """
+            insert into messages (id, conversation_id, role, content, agent, tool_calls)
+            values (%s, %s, %s, %s, %s, %s)
+            """,
+            (str(uuid4()), conversation_id, role, content, agent, Json(tool_calls or [])),
+        )
+
+
+def list_messages(conversation_id: str) -> list[dict]:
+    with connect() as conn:
+        return list(
+            conn.execute(
+                "select * from messages where conversation_id = %s order by created_at",
+                (conversation_id,),
+            )
+        )
+
+
+def list_conversations(user_id: str) -> list[dict]:
+    with connect() as conn:
+        return list(
+            conn.execute(
+                "select * from conversations where user_id = %s order by created_at desc",
+                (user_id,),
+            )
+        )
 
 
 def insights(by_category: dict[str, Decimal], recurring: list[dict]) -> list[str]:

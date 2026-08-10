@@ -23,9 +23,12 @@ from app.repositories import (
     delete_session,
     fail_ingestion_job,
     insert_transactions,
+    list_conversations,
     list_jobs,
+    list_messages,
     list_transactions,
     mark_duplicates,
+    owned_conversation,
     purge_expired_sessions,
     seed_demo,
     subscriptions,
@@ -159,6 +162,18 @@ def get_subscriptions(user: CurrentUser) -> list[dict]:
 @app.post("/agent/chat")
 def chat(payload: ChatRequest, user: CurrentUser) -> dict:
     try:
-        return run_agent_chat(user["id"], payload.message)
+        return run_agent_chat(user["id"], payload.message, payload.conversation_id)
     except Exception as exc:
         raise HTTPException(status_code=503, detail="Agent model is not available") from exc
+
+
+@app.get("/agent/conversations")
+def conversations(user: CurrentUser) -> list[dict]:
+    return list_conversations(user["id"])
+
+
+@app.get("/agent/conversations/{conversation_id}/messages")
+def conversation_messages(conversation_id: str, user: CurrentUser) -> list[dict]:
+    if not owned_conversation(conversation_id, user["id"]):
+        raise HTTPException(status_code=404, detail="Conversation not found")
+    return list_messages(conversation_id)
