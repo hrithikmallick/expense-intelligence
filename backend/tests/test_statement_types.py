@@ -12,6 +12,7 @@ import pytest
 from app.db import connect
 from app.services.parsing import parse_bank_csv
 from app.services.statements import (
+    apply_card_semantics,
     classify_bank_row,
     classify_card_row,
     detect_statement_type,
@@ -81,6 +82,21 @@ def test_statement_type_detection():
     )
     assert detect_statement_type("Withdrawal Deposit Closing Balance NEFT") == "bank"
     assert detect_statement_type("nothing recognisable") == "credit_card"
+
+
+def test_card_credit_direction_becomes_refund():
+    rows = apply_card_semantics(
+        [
+            {
+                "merchant_raw": "FLIPKART INTERNET PR,BENGALURU",
+                "merchant": "Flipkart",
+                "category": "Shopping",
+                "direction": "credit",
+            }
+        ]
+    )
+    assert rows[0]["transaction_type"] == "refund"
+    assert rows[0]["direction"] == "credit"
 
 
 # --- bank CSV parser ----------------------------------------------------------

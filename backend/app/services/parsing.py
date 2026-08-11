@@ -18,7 +18,17 @@ def first_value(data: dict, columns: tuple[str, ...]) -> str:
 
 
 def parse_date(value: str) -> date:
-    for fmt in ("%Y-%m-%d", "%d-%m-%Y", "%d/%m/%Y", "%m/%d/%Y", "%d %b %Y"):
+    for fmt in (
+        "%Y-%m-%d",
+        "%d-%m-%Y",
+        "%d-%m-%y",
+        "%d/%m/%Y",
+        "%m/%d/%Y",
+        "%d %b %Y",
+        "%d-%b-%y",
+        "%d-%b-%Y",
+        "%b %d, %Y",
+    ):
         try:
             return datetime.strptime(value.strip(), fmt).date()
         except ValueError:

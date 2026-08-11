@@ -14,6 +14,7 @@ import base64
 import re
 from contextlib import suppress
 from datetime import UTC, datetime
+from html.parser import HTMLParser
 
 import requests
 from fastapi import HTTPException
@@ -57,7 +58,25 @@ ALERT_MERCHANT_RE = re.compile(
     r"\b(?:at|to)\s+(?:vpa\s+\S+\s+)?([A-Za-z][A-Za-z0-9 .&\-]{2,40}?)\s+on\b",
     re.IGNORECASE,
 )
-ALERT_DATE_RE = re.compile(r"\bon\s+(\d{1,2}[-/]\d{1,2}[-/]\d{2,4}|\d{4}-\d{2}-\d{2})")
+ALERT_INFO_RE = re.compile(r"\bInfo:\s*([A-Za-z0-9* .&/_-]{2,80}?)(?:\.|$)", re.IGNORECASE)
+SBI_OWNER_RE = re.compile(
+    r"Terminal Owner Name\s+([A-Za-z0-9* .&/_-]{2,80}?)\s+Terminal Id",
+    re.IGNORECASE,
+)
+SBI_AMOUNT_RE = re.compile(r"Amount\s*\(INR\)\s*([\d,]+(?:\.\d{1,2})?)", re.IGNORECASE)
+SBI_DATE_RE = re.compile(
+    r"Date\s*&\s*Time\s+([A-Za-z]{3}\s+\d{1,2},\s+\d{4})",
+    re.IGNORECASE,
+)
+ALERT_DATE_RE = re.compile(
+    r"\bon\s+("
+    r"\d{1,2}[-/]\d{1,2}[-/]\d{2,4}"
+    r"|\d{1,2}-[A-Za-z]{3}-\d{2,4}"
+    r"|[A-Za-z]{3}\s+\d{1,2},\s+\d{4}"
+    r"|\d{4}-\d{2}-\d{2}"
+    r")",
+    re.IGNORECASE,
+)
 
 
 # --- Gmail HTTP ---------------------------------------------------------------
@@ -116,6 +135,27 @@ def fetch_attachment(access_token: str, message_id: str, attachment_id: str) -> 
 # --- message reading ----------------------------------------------------------
 
 
+class TextExtractor(HTMLParser):
+    def __init__(self):
+        super().__init__()
+        self.skip = False
+        self.parts: list[str] = []
+
+    def handle_starttag(self, tag: str, attrs) -> None:
+        self.skip = tag in {"script", "style"}
+
+    def handle_endtag(self, tag: str) -> None:
+        if tag in {"script", "style"}:
+            self.skip = False
+
+    def handle_data(self, data: str) -> None:
+        if self.skip:
+            return
+        text = " ".join(data.split())
+        if text:
+            self.parts.append(text)
+
+
 def decode_base64url(data: str) -> bytes:
     return base64.urlsafe_b64decode(data + "=" * (-len(data) % 4)) if data else b""
 
@@ -126,13 +166,18 @@ def header(message: dict, name: str) -> str:
 
 
 def message_text(message: dict) -> str:
-    """Collects every text/plain part; falls back to Gmail's snippet."""
+    """Collects plain text and readable HTML body text; falls back to Gmail's snippet."""
     chunks: list[str] = []
 
     def walk(part: dict) -> None:
         if part.get("mimeType", "").startswith("text/plain"):
             data = part.get("body", {}).get("data", "")
             chunks.append(decode_base64url(data).decode(errors="ignore"))
+        if part.get("mimeType", "") == "text/html":
+            data = part.get("body", {}).get("data", "")
+            parser = TextExtractor()
+            parser.feed(decode_base64url(data).decode(errors="ignore"))
+            chunks.append(" ".join(parser.parts))
         for child in part.get("parts", []):
             walk(child)
 
@@ -184,17 +229,30 @@ def extract_debit_alert(body: str, fallback_date, source: str) -> dict | None:
     the amount or the merchant cannot be found, no row is produced — a missing
     transaction is recoverable from a statement later; a wrong one pollutes totals.
     """
-    if "debited" not in body.lower():
+    text = body.lower()
+    transaction_phrases = (
+        "debited",
+        "purchase of",
+        "used for a transaction",
+        "transaction has been done",
+    )
+    if not any(phrase in text for phrase in transaction_phrases):
         return None
-    amount_match = ALERT_AMOUNT_RE.search(body)
-    merchant_match = ALERT_MERCHANT_RE.search(body)
+    if "credited" in text and "used for a transaction" not in text:
+        return None
+    amount_match = SBI_AMOUNT_RE.search(body) or ALERT_AMOUNT_RE.search(body)
+    merchant_match = (
+        SBI_OWNER_RE.search(body)
+        or ALERT_INFO_RE.search(body)
+        or ALERT_MERCHANT_RE.search(body)
+    )
     if not amount_match or not merchant_match:
         return None
     try:
         amount = parse_amount(amount_match.group(1))
     except HTTPException:
         return None
-    date_match = ALERT_DATE_RE.search(body)
+    date_match = SBI_DATE_RE.search(body) or ALERT_DATE_RE.search(body)
     txn_date = fallback_date
     if date_match:
         with suppress(HTTPException):

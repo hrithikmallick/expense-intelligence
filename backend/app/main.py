@@ -34,6 +34,7 @@ from app.repositories import (
     create_user,
     dashboard_summary,
     delete_session,
+    delete_transaction,
     disconnect_connected_account,
     disconnect_connected_account_by_id,
     fail_ingestion_job,
@@ -144,7 +145,7 @@ def google_callback(
         raise HTTPException(status_code=400, detail="Invalid Google sign-in state")
     try:
         profile = verified_profile(code)
-    except google_exceptions.GoogleAuthError as exc:
+    except (google_exceptions.GoogleAuthError, Exception) as exc:
         raise HTTPException(status_code=400, detail="Google sign-in verification failed") from exc
     if not profile.get("email_verified"):
         raise HTTPException(status_code=400, detail="Google email is not verified")
@@ -283,6 +284,13 @@ def patch_transaction(transaction_id: str, payload: TransactionUpdate, user: Cur
         raise HTTPException(status_code=404, detail="Transaction not found")
     mark_duplicates(user["id"])
     return row
+
+
+@app.delete("/transactions/{transaction_id}", status_code=204)
+def remove_transaction(transaction_id: str, user: CurrentUser) -> None:
+    if not delete_transaction(transaction_id, user["id"]):
+        raise HTTPException(status_code=404, detail="Transaction not found")
+    mark_duplicates(user["id"])
 
 
 @app.post("/uploads/statements")

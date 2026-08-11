@@ -543,6 +543,17 @@ def update_transaction(transaction_id: str, user_id: str, payload: dict) -> dict
         ).fetchone()
 
 
+def delete_transaction(transaction_id: str, user_id: str) -> bool:
+    with connect() as conn:
+        return (
+            conn.execute(
+                "delete from transactions where id = %s and user_id = %s",
+                (transaction_id, user_id),
+            ).rowcount
+            > 0
+        )
+
+
 def dashboard_summary(user_id: str) -> dict:
     """Totals count spending only. The recent-transaction list shows everything,
     because a transfer is still something the user wants to see in their ledger."""

@@ -1,3 +1,5 @@
+import os
+
 from google.auth.transport import requests
 from google.oauth2 import id_token
 from google_auth_oauthlib.flow import Flow
@@ -15,11 +17,14 @@ def google_flow() -> Flow:
 
 def authorization_url() -> tuple[str, str]:
     flow = google_flow()
-    url, state = flow.authorization_url(include_granted_scopes="true", prompt="select_account")
+    url, state = flow.authorization_url(prompt="select_account")
     return url, state
 
 
 def verified_profile(code: str) -> dict:
+    # Google can return a superset of already-granted scopes for the same OAuth app.
+    # SSO only depends on the ID token, so tolerate extra scopes such as Gmail.
+    os.environ.setdefault("OAUTHLIB_RELAX_TOKEN_SCOPE", "1")
     flow = google_flow()
     flow.fetch_token(code=code)
     return id_token.verify_oauth2_token(

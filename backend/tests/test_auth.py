@@ -102,6 +102,23 @@ def test_users_cannot_edit_each_others_transactions(client: TestClient, account)
     assert unchanged["category"] == victim_txn["category"]
 
 
+def test_users_can_delete_their_own_transaction(client: TestClient, account):
+    register(client, account)
+    victim_txn = client.get("/transactions").json()[0]
+    assert client.delete(f"/transactions/{victim_txn['id']}").status_code == 204
+    assert all(t["id"] != victim_txn["id"] for t in client.get("/transactions").json())
+
+
+def test_users_cannot_delete_each_others_transactions(client: TestClient, account):
+    register(client, account)
+    victim_txn = client.get("/transactions").json()[0]
+    with TestClient(app) as attacker:
+        register(attacker, {**account, "email": f"attacker-delete-{account['email']}"})
+        response = attacker.delete(f"/transactions/{victim_txn['id']}")
+    assert response.status_code == 404
+    assert any(t["id"] == victim_txn["id"] for t in client.get("/transactions").json())
+
+
 def test_dashboard_totals_only_count_the_current_user(client: TestClient, account):
     register(client, account)
     summary = client.get("/dashboard/summary").json()

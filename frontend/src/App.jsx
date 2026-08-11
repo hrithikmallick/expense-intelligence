@@ -3,7 +3,7 @@ import {
   AlertCircle, ArrowLeft, ArrowRight, Bot, Check, CheckCircle2, CreditCard, FileUp,
   Landmark, LayoutDashboard, Lightbulb, LogOut, Mail, Menu, Plus, Receipt, ReceiptText,
   RefreshCw, Repeat, Search, Send, Shield, Sparkles, TrendingDown, TrendingUp, Unlink,
-  Upload, Wallet,
+  Trash2, Upload, Wallet,
 } from "lucide-react";
 import {
   Button, Card, EmptyState, FormSection, Input, Modal, PageContainer, PageHeader,
@@ -290,7 +290,17 @@ function DashboardView({ summary, subscriptions, loading, onGoto }) {
 
 /* -------------------------------------------------------- transactions ---- */
 
-function TransactionsView({ transactions, loading, edits, onEdit, onSave, savingId, onGoto }) {
+function TransactionsView({
+  transactions,
+  loading,
+  edits,
+  onEdit,
+  onSave,
+  onDelete,
+  savingId,
+  deletingId,
+  onGoto,
+}) {
   const [filter, setFilter] = useState("");
   const [scope, setScope] = useState("all");
 
@@ -382,6 +392,16 @@ function TransactionsView({ transactions, loading, edits, onEdit, onSave, saving
                       onClick={() => onSave(txn)}
                       title="Save correction"
                       aria-label={`Save correction for ${txn.merchant}`}
+                    />
+                    <Button
+                      size="sm"
+                      icon={Trash2}
+                      iconOnly
+                      variant="ghost"
+                      loading={deletingId === txn.id}
+                      onClick={() => onDelete(txn)}
+                      title="Delete transaction"
+                      aria-label={`Delete ${txn.merchant}`}
                     />
                   </span>
                 </div>
@@ -887,6 +907,7 @@ function Workspace({ user, onSignedOut }) {
   const [conversationId, setConversationId] = useState(null);
   const [edits, setEdits] = useState({});
   const [savingId, setSavingId] = useState(null);
+  const [deletingId, setDeletingId] = useState(null);
   const [drawer, setDrawer] = useState(false);
 
   useEffect(() => {
@@ -963,6 +984,19 @@ function Workspace({ user, onSignedOut }) {
     await load();
   }
 
+  async function deleteTxn(transaction) {
+    const confirmed = window.confirm(`Delete ${transaction.merchant} for ${currency(transaction.amount)}?`);
+    if (!confirmed) return;
+    setDeletingId(transaction.id);
+    const response = await api(`/transactions/${transaction.id}`, { method: "DELETE" }).catch(() => null);
+    setDeletingId(null);
+    if (!response) return setLoadError("Cannot reach the backend on port 8000.");
+    if (response.status === 401) return onSignedOut();
+    if (!response.ok) return setLoadError(detailText((await response.json()).detail));
+    setEdits(Object.fromEntries(Object.entries(edits).filter(([id]) => id !== transaction.id)));
+    await load();
+  }
+
   async function signOut() {
     await api("/auth/logout", { method: "POST" });
     onSignedOut();
@@ -1010,9 +1044,6 @@ function Workspace({ user, onSignedOut }) {
         <div className="topbar">
           <Button className="menuButton" variant="ghost" icon={Menu} iconOnly onClick={() => setDrawer(true)} aria-label="Open menu" />
           <span className="topbarTitle">{active.label}</span>
-          <div className="topbarRight">
-            <StatusBadge tone="success">Backend-verified</StatusBadge>
-          </div>
         </div>
 
         {loadError && (
@@ -1029,7 +1060,9 @@ function Workspace({ user, onSignedOut }) {
             edits={edits}
             onEdit={edit}
             onSave={save}
+            onDelete={deleteTxn}
             savingId={savingId}
+            deletingId={deletingId}
             onGoto={goto}
           />
         )}

@@ -54,12 +54,12 @@ def classify_bank_row(description: str, direction: str) -> str:
     return "expense"
 
 
-def classify_card_row(description: str) -> tuple[str, str]:
+def classify_card_row(description: str, direction: str | None = None) -> tuple[str, str]:
     """Returns (transaction_type, direction) for one credit-card statement line."""
     text = description.lower()
     if matches(text, TRANSFER_KEYWORDS):
         return "transfer", "credit"
-    if matches(text, REFUND_KEYWORDS):
+    if direction == "credit" or matches(text, REFUND_KEYWORDS):
         return "refund", "credit"
     if matches(text, FEE_KEYWORDS):
         return "fee", "debit"
@@ -72,7 +72,7 @@ def category_for(transaction_type: str, merchant: str, raw: str) -> str:
 
 def apply_card_semantics(rows: list[dict]) -> list[dict]:
     for row in rows:
-        transaction_type, direction = classify_card_row(row["merchant_raw"])
+        transaction_type, direction = classify_card_row(row["merchant_raw"], row.get("direction"))
         row["transaction_type"] = transaction_type
         row["direction"] = direction
         row["category"] = category_for(transaction_type, row["merchant"], row["merchant_raw"])

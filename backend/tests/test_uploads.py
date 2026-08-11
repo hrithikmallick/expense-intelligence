@@ -50,6 +50,32 @@ def test_pdf_parser_reads_real_pdf_text():
     assert rows[0]["transaction_date"].isoformat() == "2026-08-02"
 
 
+def test_pdf_parser_reads_card_table_with_dr_cr_amounts():
+    rows = parse_pdf_statement(
+        build_pdf(
+            [
+                "DATE TRANSACTION DETAILS MERCHANT CATEGORY AMOUNT (Rs.) CASHBACK EARNED",
+                "18/06/2026 SPOTIFYINDIA,MUMBAI MISCELLANEOUS 149.00 Dr 0.00 Cr",
+                "30/06/2026 FLIPKART INTERNET PR,BENGALURU DEPT STORES 584.00 Cr 29.00 Dr",
+            ]
+        ),
+        "axis.pdf",
+    )
+    assert len(rows) == 2
+    assert rows[0]["merchant_raw"] == "SPOTIFYINDIA,MUMBAI"
+    assert rows[0]["direction"] == "debit"
+    assert rows[1]["amount"].to_eng_string() == "584.00"
+    assert rows[1]["direction"] == "credit"
+
+
+def test_pdf_parser_skips_statement_summary_number_rows():
+    rows = parse_pdf_statement(
+        build_pdf(["23/06/2026 22/07/2026 599.00 285.00 314.00 Dr"]),
+        "axis-summary.pdf",
+    )
+    assert rows == []
+
+
 def test_pdf_parser_skips_lines_that_are_not_transactions():
     rows = parse_pdf_statement(build_pdf(["STATEMENT SUMMARY", "Total due later"]), "x.pdf")
     assert rows == []

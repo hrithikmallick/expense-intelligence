@@ -94,6 +94,48 @@ def test_debit_alert_becomes_one_expense_row():
     assert row["confidence"] == "0.55"
 
 
+def test_icici_debit_card_purchase_alert_imports_info_merchant():
+    body = (
+        "A purchase of Rs. 2.00 has been made using your Debit Card linked to "
+        "ICICI Bank Account XX947 on 10-Aug-26. Info: VSI*GOOGLE CLOU. "
+        "The Available Balance in your account is Rs. 168.47."
+    )
+    row = extract_debit_alert(body, datetime(2026, 8, 12, tzinfo=UTC).date(), "inbox")
+    assert row is not None
+    assert str(row["amount"]) == "2.00"
+    assert row["merchant_raw"] == "VSI*GOOGLE CLOU"
+    assert row["transaction_date"].isoformat() == "2026-08-10"
+
+
+def test_icici_credit_card_transaction_alert_imports_info_merchant():
+    body = (
+        "Your ICICI Bank Credit Card XX8019 has been used for a transaction of "
+        "INR 320.70 on Aug 04, 2026 at 09:29:48. Info: ZOMATO CYBS. "
+        "The Available Credit Limit on your card is INR 35941.73"
+    )
+    row = extract_debit_alert(body, datetime(2026, 8, 12, tzinfo=UTC).date(), "inbox")
+    assert row is not None
+    assert str(row["amount"]) == "320.70"
+    assert row["merchant_raw"] == "ZOMATO CYBS"
+    assert row["category"] == "Food and Dining"
+    assert row["transaction_date"].isoformat() == "2026-08-04"
+
+
+def test_sbi_debit_card_html_text_imports_terminal_owner():
+    body = (
+        "Transaction Alert Message Aug 10, 2026, 13:01 Dear Valued SBI Debit Card Holder, "
+        "The below transaction has been done using your SBI debit card. Description Value "
+        "Terminal Owner Name GOOGLECLOUD Terminal Id 78004100 Date & Time "
+        "Aug 10, 2026, 13:01 Transaction Number 797873 Amount (INR) 2.00 "
+        "Last 4 Digit of Card X4774 Transaction Type PURCHASE"
+    )
+    row = extract_debit_alert(body, datetime(2026, 8, 12, tzinfo=UTC).date(), "inbox")
+    assert row is not None
+    assert row["merchant_raw"] == "GOOGLECLOUD"
+    assert str(row["amount"]) == "2.00"
+    assert row["transaction_date"].isoformat() == "2026-08-10"
+
+
 def test_credited_alerts_are_deliberately_ignored():
     """Ambiguous between income, refund, and self-transfer: inventing a type
     would corrupt totals."""

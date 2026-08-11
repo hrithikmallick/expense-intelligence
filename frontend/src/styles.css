@@ -667,7 +667,7 @@ textarea.control { height: auto; min-height: 84px; padding: var(--sp-3); resize:
 
 .txnHead, .txnRow {
   display: grid;
-  grid-template-columns: 104px minmax(0, 1.4fr) minmax(0, 1fr) 104px 84px 40px;
+  grid-template-columns: 104px minmax(0, 1.4fr) minmax(0, 1fr) 104px 84px 84px;
   gap: var(--sp-3);
   align-items: center;
 }
@@ -690,6 +690,7 @@ textarea.control { height: auto; min-height: 84px; padding: var(--sp-3); resize:
 .txnDate { font-size: 13px; color: var(--text-muted); font-variant-numeric: tabular-nums; }
 .txnAmount { text-align: right; font-weight: 650; font-variant-numeric: tabular-nums; }
 .txnLabel { display: none; }
+.txnSave { display: flex; justify-content: flex-end; gap: var(--sp-1); }
 
 .tableTools { display: flex; align-items: center; gap: var(--sp-2); flex-wrap: wrap; }
 

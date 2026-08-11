@@ -14,22 +14,42 @@ LINE_RE = re.compile(
     r"(?P<amount>-?(?:INR|Rs\.?|₹)?\s*[\d,]+(?:\.\d{1,2})?)$",
     re.IGNORECASE,
 )
+CARD_TABLE_RE = re.compile(
+    r"(?P<date>\d{1,2}[/-]\d{1,2}[/-]\d{2,4}|\d{4}-\d{1,2}-\d{1,2})\s+"
+    r"(?P<merchant>.+?)\s+"
+    r"(?P<category>[A-Z][A-Z &/-]{2,})\s+"
+    r"(?P<amount>[\d,]+(?:\.\d{1,2})?)\s+(?P<direction>Dr|Cr)\b",
+    re.IGNORECASE,
+)
+DR_CR_RE = re.compile(
+    r"(?P<date>\d{1,2}[/-]\d{1,2}[/-]\d{2,4}|\d{4}-\d{1,2}-\d{1,2})\s+"
+    r"(?P<merchant>.+?)\s+"
+    r"(?P<amount>[\d,]+(?:\.\d{1,2})?)\s+(?P<direction>Dr|Cr)\b",
+    re.IGNORECASE,
+)
 
 
 def parse_pdf_statement(content: bytes, source: str) -> list[dict]:
     """Extracts simple date-description-amount rows from a PDF statement."""
     rows = []
     for line in pdf_text(content).splitlines():
-        match = LINE_RE.search(" ".join(line.split()))
+        cleaned = " ".join(line.split())
+        match = CARD_TABLE_RE.search(cleaned) or DR_CR_RE.search(cleaned) or LINE_RE.search(cleaned)
         if not match:
             continue
-        raw = match.group("merchant").strip()
+        raw = match.group("merchant").strip(" ,-")
+        if not re.search(r"[A-Za-z]", raw):
+            continue
         try:
             amount = parse_amount(match.group("amount"))
             txn_date = parse_date(match.group("date"))
         except (HTTPException, InvalidOperation, ValueError):
             continue
         merchant = normalize_merchant(raw)
+        direction = match.groupdict().get("direction")
+        direction_field = {}
+        if direction:
+            direction_field["direction"] = "credit" if direction.lower() == "cr" else "debit"
         rows.append(
             {
                 "transaction_date": txn_date,
@@ -39,6 +59,7 @@ def parse_pdf_statement(content: bytes, source: str) -> list[dict]:
                 "category": categorize(merchant, raw),
                 "source": source,
                 "confidence": "0.62",
+                **direction_field,
             }
         )
     return rows
