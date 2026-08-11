@@ -3,7 +3,7 @@ from contextlib import asynccontextmanager
 from typing import Annotated, Any
 from urllib.parse import quote
 
-from fastapi import Cookie, FastAPI, File, HTTPException, Response, UploadFile
+from fastapi import Cookie, FastAPI, File, Form, HTTPException, Response, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import RedirectResponse
 from google.auth import exceptions as google_exceptions
@@ -22,6 +22,7 @@ from app.google.gmail import GMAIL_READONLY_SCOPE
 from app.google.gmail import authorization_url as gmail_authorization_url
 from app.google.gmail import exchange_code as gmail_exchange_code
 from app.google.sso import authorization_url, verified_profile
+from app.google.sync import sync_gmail_account
 from app.repositories import (
     add_ingestion_job,
     add_uploaded_document,
@@ -41,6 +42,7 @@ from app.repositories import (
     insert_transactions,
     list_connected_accounts,
     list_conversations,
+    list_email_messages,
     list_jobs,
     list_messages,
     list_transactions,
@@ -61,7 +63,8 @@ from app.security import (
     token_fingerprint,
     verify_password,
 )
-from app.services.parsing import decode_csv, parse_csv_statement
+from app.services.parsing import decode_csv, parse_bank_csv, parse_csv_statement
+from app.services.statements import apply_bank_semantics, apply_card_semantics
 
 
 @asynccontextmanager
@@ -237,6 +240,20 @@ def gmail_accounts(user: CurrentUser) -> list[dict]:
     return list_connected_accounts(user["id"], "gmail")
 
 
+@app.post("/gmail/accounts/{account_id}/sync")
+def gmail_sync(account_id: str, user: CurrentUser) -> dict:
+    """Reads finance-shaped mail from one connected mailbox into transactions.
+
+    Bounded (90 days, 25 messages) so it completes inside the request; Celery joins
+    when the volume outgrows that."""
+    return sync_gmail_account(user["id"], account_id)
+
+
+@app.get("/gmail/messages")
+def gmail_messages(user: CurrentUser) -> list[dict]:
+    return list_email_messages(user["id"])
+
+
 @app.delete("/gmail/accounts/{account_id}", status_code=204)
 def gmail_disconnect_account(account_id: str, user: CurrentUser) -> None:
     if not disconnect_connected_account_by_id(account_id, user["id"]):
@@ -270,8 +287,15 @@ def patch_transaction(transaction_id: str, payload: TransactionUpdate, user: Cur
 
 @app.post("/uploads/statements")
 async def upload_statement(
-    user: CurrentUser, file: Annotated[UploadFile, File()]
+    user: CurrentUser,
+    file: Annotated[UploadFile, File()],
+    statement_type: Annotated[str, Form()] = "credit_card",
 ) -> dict[str, Any]:
+    """statement_type decides what each row means: a bank statement's card payment is
+    a transfer, a card statement's PAYMENT RECEIVED is never income. Defaults to
+    credit_card, which matches every statement imported before the field existed."""
+    if statement_type not in ("credit_card", "bank"):
+        raise HTTPException(status_code=400, detail="statement_type must be credit_card or bank")
     if not file.filename:
         raise HTTPException(status_code=400, detail="Upload requires a filename")
     filename = file.filename.lower()
@@ -285,14 +309,20 @@ async def upload_statement(
         "upload",
     )
     data_source = create_data_source(
-        user["id"], "upload_statement", file.filename, document_id=document["id"]
+        user["id"], f"upload_{statement_type}", file.filename, document_id=document["id"]
     )
+    skipped = 0
     try:
         content = await file.read()
-        if filename.endswith(".csv"):
-            rows = parse_csv_statement(decode_csv(content), file.filename)
+        if filename.endswith(".csv") and statement_type == "bank":
+            rows, skipped = parse_bank_csv(decode_csv(content), file.filename)
+        elif filename.endswith(".csv"):
+            rows = apply_card_semantics(parse_csv_statement(decode_csv(content), file.filename))
         else:
             rows = parse_pdf_statement(content, file.filename)
+            rows = apply_bank_semantics(rows) if statement_type == "bank" else (
+                apply_card_semantics(rows)
+            )
         count = insert_transactions(user["id"], rows, document["id"], data_source["id"])
     except Exception:
         fail_ingestion_job(job_id, user["id"])
@@ -300,9 +330,12 @@ async def upload_statement(
         raise
     document = complete_uploaded_document(document["id"], user["id"])
     return {
-        "job": complete_ingestion_job(job_id, user["id"], count),
+        "job": complete_ingestion_job(
+            job_id, user["id"], count, found=count + skipped, skipped=skipped
+        ),
         "document": document,
         "records_imported": count,
+        "records_skipped": skipped,
     }
 
 

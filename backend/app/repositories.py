@@ -172,12 +172,113 @@ def list_connected_accounts(user_id: str, provider: str) -> list[dict]:
         return list(
             conn.execute(
                 """
-                select id, email, provider_account_id, status, scopes, created_at, updated_at
+                select id, email, provider_account_id, status, scopes,
+                       last_synced_at, created_at, updated_at
                 from connected_accounts
                 where user_id = %s and provider = %s and status = 'connected'
                 order by created_at
                 """,
                 (user_id, provider),
+            )
+        )
+
+
+def connected_account_with_token(account_id: str, user_id: str) -> dict | None:
+    """The account plus its encrypted refresh token, scoped to the owner."""
+    with connect() as conn:
+        return conn.execute(
+            """
+            select connected_accounts.*, oauth_tokens.encrypted_refresh_token
+            from connected_accounts
+            join oauth_tokens
+              on oauth_tokens.connected_account_id = connected_accounts.id
+            where connected_accounts.id = %s
+              and connected_accounts.user_id = %s
+              and connected_accounts.status = 'connected'
+            """,
+            (account_id, user_id),
+        ).fetchone()
+
+
+def touch_account_sync(account_id: str) -> None:
+    with connect() as conn:
+        conn.execute(
+            "update connected_accounts set last_synced_at = now(), updated_at = now() "
+            "where id = %s",
+            (account_id,),
+        )
+
+
+def unseen_message_ids(connected_account_id: str, message_ids: list[str]) -> list[str]:
+    """Filters a Gmail id list down to ones this account has never stored."""
+    if not message_ids:
+        return []
+    with connect() as conn:
+        seen = {
+            row["gmail_message_id"]
+            for row in conn.execute(
+                "select gmail_message_id from email_messages "
+                "where connected_account_id = %s and gmail_message_id = any(%s)",
+                (connected_account_id, message_ids),
+            )
+        }
+    return [message_id for message_id in message_ids if message_id not in seen]
+
+
+def record_email_message(
+    user_id: str,
+    connected_account_id: str,
+    gmail_message_id: str,
+    thread_id: str | None,
+    sender: str,
+    subject: str,
+    received_at: datetime | None,
+    classification: str,
+    has_attachments: bool,
+) -> str | None:
+    """Returns the row id, or None when the message was already recorded."""
+    with connect() as conn:
+        row = conn.execute(
+            """
+            insert into email_messages
+            (id, user_id, connected_account_id, gmail_message_id, thread_id,
+             sender, subject, received_at, classification, has_attachments)
+            values (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+            on conflict (connected_account_id, gmail_message_id) do nothing
+            returning id
+            """,
+            (
+                str(uuid4()),
+                user_id,
+                connected_account_id,
+                gmail_message_id,
+                thread_id,
+                sender,
+                subject,
+                received_at,
+                classification,
+                has_attachments,
+            ),
+        ).fetchone()
+    return row["id"] if row else None
+
+
+def finish_email_message(email_message_id: str, transactions_imported: int) -> None:
+    with connect() as conn:
+        conn.execute(
+            "update email_messages set processed_at = now(), transactions_imported = %s "
+            "where id = %s",
+            (transactions_imported, email_message_id),
+        )
+
+
+def list_email_messages(user_id: str, limit: int = 50) -> list[dict]:
+    with connect() as conn:
+        return list(
+            conn.execute(
+                "select * from email_messages where user_id = %s "
+                "order by received_at desc nulls last limit %s",
+                (user_id, limit),
             )
         )
 
@@ -263,28 +364,34 @@ def seed_demo(user_id: str) -> None:
             )
 
 
-def add_ingestion_job(user_id: str, filename: str) -> str:
+def add_ingestion_job(user_id: str, filename: str, source_type: str = "upload_statement") -> str:
     job_id = str(uuid4())
     with connect() as conn:
         conn.execute(
             """
-            insert into ingestion_jobs (id, user_id, filename, status)
-            values (%s, %s, %s, 'processing')
+            insert into ingestion_jobs (id, user_id, filename, status, source_type)
+            values (%s, %s, %s, 'processing', %s)
             """,
-            (job_id, user_id, filename),
+            (job_id, user_id, filename, source_type),
         )
     return job_id
 
 
-def complete_ingestion_job(job_id: str, user_id: str, count: int) -> dict | None:
+def complete_ingestion_job(
+    job_id: str, user_id: str, count: int, found: int | None = None, skipped: int = 0
+) -> dict | None:
+    """A run that skipped rows is 'partial', not a clean success: the user needs to
+    know some of their statement did not import."""
+    status = "partial" if skipped else "completed"
     with connect() as conn:
         return conn.execute(
             """
             update ingestion_jobs
-            set status = 'completed', records_imported = %s, completed_at = now()
+            set status = %s, records_imported = %s, records_found = %s,
+                records_skipped = %s, completed_at = now()
             where id = %s and user_id = %s returning *
             """,
-            (count, job_id, user_id),
+            (status, count, found if found is not None else count, skipped, job_id, user_id),
         ).fetchone()
 
 

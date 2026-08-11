@@ -161,5 +161,5 @@ def test_uploads_are_linked_to_a_data_source(client, account):
             (user_id,),
         ).fetchone()
     assert linked is not None, "uploaded transaction was not linked to a data source"
-    assert linked["kind"] == "upload_statement"
+    assert linked["kind"] == "upload_credit_card"
     assert linked["label"] == "s.csv"

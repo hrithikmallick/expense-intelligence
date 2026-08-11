@@ -13,15 +13,35 @@ Written 2026-08-10 against the live schema, not against the other plan documents
 |---|---|
 | 1 — Foundations | **Done**, totals verified unchanged |
 | 2 — Gmail multi-account | **Done**, live consent flow unverified |
-| 3 — Split bank vs credit-card upload | Next |
-| 4 — Cross-source deduplication | Not started |
-| 5 — Gmail as feeder | Not started |
-| 6 — Celery | Not started |
+| 3 — Split bank vs credit-card upload | **Done 2026-08-10** (account selection deferred) |
+| 4 — Cross-source deduplication | Exact-match only (same merchant/date/amount collapses); fuzzy matching not started |
+| 5 — Gmail as feeder | **Done 2026-08-10** (bounded sync, alerts + PDF attachments) |
+| 6 — Celery | Deliberately deferred: sync is bounded to 90 days / 25 messages and completes in-request. Add when volume or OCR outgrows that. |
 
-Baseline: ruff clean, **81 backend tests passing**, `npm run build` passes,
-migrations `001`–`008` applied.
+Baseline: ruff clean, **226 backend tests passing**, `npm run build` passes,
+migrations `001`–`009` applied.
 
-Section 8 still has four open decisions that block Phase 3.
+Phase 3 landed with the recommended defaults from section 8: statement type is an
+explicit wizard step (credit-card preselected), transfer pairing stays as two flagged
+rows, and Gmail history is 90 days. Account identification (financial_accounts
+selection on upload) is the one Phase 3 item still open — the table exists, nothing
+writes to it yet.
+
+Phase 3/5 implementation notes:
+- `app/services/statements.py` — classification in one place: transfer/income/fee/
+  refund keywords, card vs bank semantics, `detect_statement_type` for attachments.
+- `parse_bank_csv` reads debit and credit columns, skips bad rows and counts them;
+  the job reports `partial` with `records_found`/`records_skipped` instead of a fake
+  clean success.
+- `POST /uploads/statements` takes `statement_type` (`credit_card` default for
+  backward compatibility).
+- `app/google/sync.py` — bounded targeted Gmail search, debit-alert extraction
+  (credited alerts deliberately ignored as ambiguous), PDF statement attachments
+  routed through the same adapters, `email_messages` dedupe so re-sync never
+  double-imports. `POST /gmail/accounts/{id}/sync`, `GET /gmail/messages`.
+- Live-verified: bank upload excluded salary/card-payment/self-transfer from totals;
+  a real mailbox sync ran end to end against Google (token refresh + search OK; that
+  inbox had no finance mail in 90 days).
 
 ## 0. What blocks correctness today
 

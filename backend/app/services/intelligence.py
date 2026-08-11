@@ -33,9 +33,24 @@ def categorize(merchant: str, raw: str = "") -> str:
     )
 
 
+# One number, optionally wrapped in currency text. The leading group must contain no
+# digits, which is what stops the '.' in "Rs." being read as a decimal point, and the
+# trailing group must contain none either, so "1.240,50" is rejected rather than
+# silently misread as 1.24050.
+AMOUNT_RE = re.compile(r"[^\d\-]*(-?\d[\d,]*(?:\.\d+)?)[^\d]*")
+
+
 def parse_amount(value: str) -> Decimal:
+    """Reads the amount out of a statement cell.
+
+    The sign is deliberately discarded: whether a line is money in or money out comes
+    from the statement adapter, not from how the issuer happened to print it.
+    """
+    match = AMOUNT_RE.fullmatch((value or "").strip())
+    if not match:
+        raise HTTPException(status_code=400, detail=f"Invalid amount: {value}")
     try:
-        return abs(Decimal(re.sub(r"[^0-9.\-]", "", value or "")))
+        return abs(Decimal(match.group(1).replace(",", "")))
     except (InvalidOperation, ValueError):
         raise HTTPException(status_code=400, detail=f"Invalid amount: {value}") from None
 

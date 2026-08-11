@@ -1,9 +1,19 @@
 from agno.agent import Agent
+from agno.models.message import Message
 
 from app.agent.prompts import SUBSCRIPTION_INSTRUCTIONS, TRANSACTION_INSTRUCTIONS
 from app.agent.tools import subscription_tools, transaction_tools
 from app.llm.factory import agno_model
-from app.repositories import add_message, create_conversation, owned_conversation
+from app.repositories import (
+    add_message,
+    create_conversation,
+    list_messages,
+    owned_conversation,
+)
+
+# How many past turns to replay. Enough for "and last month?" to resolve, small enough
+# that a long thread cannot crowd out the tool definitions or blow the context window.
+HISTORY_TURNS = 8
 
 
 def transaction_agent(user_id: str) -> Agent:
@@ -57,14 +67,29 @@ def resolve_conversation(user_id: str, conversation_id: str | None, message: str
     return create_conversation(user_id, message)
 
 
+def conversation_context(conversation_id: str, message: str) -> list[Message]:
+    """Replays recent turns so follow-up questions resolve.
+
+    Postgres stays the source of truth rather than Agno's own store, which keeps the
+    architecture rule that the agent owns no database access. Only role and content
+    are replayed: tool results are deliberately not, so every figure in a new answer
+    has to come from a fresh tool call rather than from something said earlier.
+    """
+    history = list_messages(conversation_id)[-HISTORY_TURNS:]
+    return [Message(role=row["role"], content=row["content"]) for row in history] + [
+        Message(role="user", content=message)
+    ]
+
+
 def run_agent_chat(user_id: str, message: str, conversation_id: str | None = None) -> dict:
     thread_id = resolve_conversation(user_id, conversation_id, message)
+    context = conversation_context(thread_id, message)
     add_message(thread_id, "user", message)
 
     specialist = choose_specialist(message)
     build = subscription_agent if specialist == "subscription" else transaction_agent
     agent = build(user_id)
-    response = agent.run(message)
+    response = agent.run(input=context)
 
     answer = getattr(response, "content", None) or str(response)
     tools_used = executed_tool_names(response)

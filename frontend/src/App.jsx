@@ -1,8 +1,9 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import {
   AlertCircle, ArrowLeft, ArrowRight, Bot, Check, CheckCircle2, CreditCard, FileUp,
-  LayoutDashboard, Lightbulb, LogOut, Mail, Menu, Plus, Receipt, ReceiptText, RefreshCw,
-  Repeat, Search, Send, Shield, Sparkles, TrendingDown, TrendingUp, Unlink, Upload, Wallet,
+  Landmark, LayoutDashboard, Lightbulb, LogOut, Mail, Menu, Plus, Receipt, ReceiptText,
+  RefreshCw, Repeat, Search, Send, Shield, Sparkles, TrendingDown, TrendingUp, Unlink,
+  Upload, Wallet,
 } from "lucide-react";
 import {
   Button, Card, EmptyState, FormSection, Input, Modal, PageContainer, PageHeader,
@@ -410,8 +411,22 @@ function TransactionsView({ transactions, loading, edits, onEdit, onSave, saving
 
 /* --------------------------------------------------------- import flow ---- */
 
-const IMPORT_STEPS = ["Choose file", "Review", "Done"];
+const IMPORT_STEPS = ["Statement type", "Choose file", "Review", "Done"];
 const ACCEPTED = [".csv", ".pdf"];
+const STATEMENT_TYPES = [
+  {
+    value: "credit_card",
+    icon: CreditCard,
+    label: "Credit-card statement",
+    detail: "Purchases and refunds. Your bill payment is recognised and never counted as spending.",
+  },
+  {
+    value: "bank",
+    icon: Landmark,
+    label: "Bank statement",
+    detail: "Money in and out. Salary, transfers, and card-bill payments are kept out of spending.",
+  },
+];
 
 async function readCsvOutline(file) {
   /* Header and row count only. Amounts stay the backend's job, so this preview can
@@ -434,10 +449,12 @@ function readOauthResult() {
   return { error: error || "", connected };
 }
 
-function GmailCard() {
+function GmailCard({ onSynced }) {
   const [accounts, setAccounts] = useState(null);
   const [busy, setBusy] = useState(false);
   const [removing, setRemoving] = useState(null);
+  const [syncingId, setSyncingId] = useState(null);
+  const [syncNote, setSyncNote] = useState("");
   const [error, setError] = useState("");
   const [justConnected, setJustConnected] = useState(false);
 
@@ -474,6 +491,22 @@ function GmailCard() {
     await refresh();
   }
 
+  async function syncNow(account) {
+    setSyncingId(account.id);
+    setError("");
+    setSyncNote("");
+    const response = await api(`/gmail/accounts/${account.id}/sync`, { method: "POST" }).catch(() => null);
+    setSyncingId(null);
+    if (!response) return setError("Cannot reach the backend on port 8000.");
+    const payload = await response.json();
+    if (!response.ok) return setError(detailText(payload.detail));
+    const emails = `${payload.messages_new} new email${payload.messages_new === 1 ? "" : "s"}`;
+    const txns = `${payload.transactions_imported} transaction${payload.transactions_imported === 1 ? "" : "s"} imported`;
+    setSyncNote(`${account.email}: ${emails}, ${txns}.`);
+    await refresh();
+    if (onSynced) await onSynced();
+  }
+
   const connected = accounts?.length > 0;
 
   return (
@@ -505,8 +538,23 @@ function GmailCard() {
               <span className="avatar small">{(item.email || "?")[0]}</span>
               <div className="accountText">
                 <strong>{item.email}</strong>
-                <span className="muted small">gmail.readonly</span>
+                <span className="muted small">
+                  {item.last_synced_at
+                    ? `Last synced ${new Date(item.last_synced_at).toLocaleString()}`
+                    : "Never synced"}
+                </span>
               </div>
+              <Button
+                variant="secondary"
+                size="sm"
+                icon={RefreshCw}
+                loading={syncingId === item.id}
+                disabled={syncingId !== null && syncingId !== item.id}
+                onClick={() => syncNow(item)}
+                aria-label={`Sync ${item.email}`}
+              >
+                Sync now
+              </Button>
               <Button
                 variant="ghost"
                 size="sm"
@@ -531,6 +579,9 @@ function GmailCard() {
       {justConnected && !error && (
         <p className="alert tone-success"><CheckCircle2 size={15} />Gmail connected successfully.</p>
       )}
+      {syncNote && !error && (
+        <p className="alert tone-success"><CheckCircle2 size={15} />{syncNote}</p>
+      )}
       {error && <p className="alert tone-danger" role="alert"><AlertCircle size={15} />{error}</p>}
     </Card>
   );
@@ -538,6 +589,7 @@ function GmailCard() {
 
 function ImportView({ onImported, onGoto }) {
   const [step, setStep] = useState(0);
+  const [statementType, setStatementType] = useState("credit_card");
   const [file, setFile] = useState(null);
   const [outline, setOutline] = useState(null);
   const [error, setError] = useState("");
@@ -546,6 +598,8 @@ function ImportView({ onImported, onGoto }) {
   const [dragging, setDragging] = useState(false);
   const isPdf = !!file && file.name.toLowerCase().endsWith(".pdf");
   const imported = result?.records_imported ?? 0;
+  const skipped = result?.records_skipped ?? 0;
+  const typeLabel = STATEMENT_TYPES.find((item) => item.value === statementType)?.label;
 
   async function pick(chosen) {
     setError("");
@@ -558,7 +612,7 @@ function ImportView({ onImported, onGoto }) {
     }
     setFile(chosen);
     setOutline(name.endsWith(".csv") ? await readCsvOutline(chosen).catch(() => null) : null);
-    setStep(1);
+    setStep(2);
   }
 
   async function confirmImport() {
@@ -566,13 +620,14 @@ function ImportView({ onImported, onGoto }) {
     setError("");
     const form = new FormData();
     form.append("file", file);
+    form.append("statement_type", statementType);
     const response = await api("/uploads/statements", { method: "POST", body: form }).catch(() => null);
     setBusy(false);
     if (!response) return setError("Cannot reach the backend on port 8000.");
     const payload = await response.json();
     if (!response.ok) return setError(detailText(payload.detail));
     setResult(payload);
-    setStep(2);
+    setStep(3);
     await onImported();
   }
 
@@ -592,12 +647,36 @@ function ImportView({ onImported, onGoto }) {
         description="Upload a statement or connect Gmail. Nothing is saved until you confirm."
       />
 
-      <GmailCard />
+      <GmailCard onSynced={onImported} />
 
       <Card title="Upload a statement" icon={FileUp}>
         <Stepper steps={IMPORT_STEPS} current={step} />
 
         {step === 0 && (
+          <FormSection
+            title="What are you importing?"
+            description="The type decides what each row means, so the same words are read correctly on either document."
+          >
+            <div className="choiceGrid" role="radiogroup" aria-label="Statement type">
+              {STATEMENT_TYPES.map((item) => (
+                <button
+                  key={item.value}
+                  type="button"
+                  role="radio"
+                  aria-checked={statementType === item.value}
+                  className={statementType === item.value ? "choice active" : "choice"}
+                  onClick={() => setStatementType(item.value)}
+                >
+                  <span className="choiceIcon"><item.icon size={18} /></span>
+                  <strong>{item.label}</strong>
+                  <span className="muted small">{item.detail}</span>
+                </button>
+              ))}
+            </div>
+          </FormSection>
+        )}
+
+        {step === 1 && (
           <FormSection title="Choose your file" description="CSV with date, merchant or description, and amount columns, or a text-based PDF statement.">
             <label
               className={`dropzone ${dragging ? "dragging" : ""}`}
@@ -614,11 +693,12 @@ function ImportView({ onImported, onGoto }) {
           </FormSection>
         )}
 
-        {step === 1 && (
+        {step === 2 && (
           <FormSection title="Review before importing" description="Check this is the right file. The backend parses and validates every amount on import.">
             <dl className="summaryList">
               <div className="summaryRow"><dt>File</dt><dd>{file?.name}</dd></div>
-              <div className="summaryRow"><dt>Type</dt><dd>{isPdf ? "PDF statement" : "CSV statement"}</dd></div>
+              <div className="summaryRow"><dt>Statement type</dt><dd>{typeLabel}</dd></div>
+              <div className="summaryRow"><dt>Format</dt><dd>{isPdf ? "PDF" : "CSV"}</dd></div>
               <div className="summaryRow"><dt>Size</dt><dd>{((file?.size || 0) / 1024).toFixed(1)} KB</dd></div>
               {isPdf ? (
                 <div className="summaryRow">
@@ -645,14 +725,16 @@ function ImportView({ onImported, onGoto }) {
           </FormSection>
         )}
 
-        {step === 2 && (
+        {step === 3 && (
           <EmptyState
             icon={imported ? CheckCircle2 : AlertCircle}
             title={imported
               ? `Imported ${imported} transaction${imported === 1 ? "" : "s"}`
               : "No transactions were recognised"}
             description={imported
-              ? `From ${file?.name}. Duplicates were flagged and excluded from totals.`
+              ? `From ${file?.name} as a ${typeLabel?.toLowerCase()}. ${skipped
+                  ? `${skipped} row${skipped === 1 ? "" : "s"} could not be read and were skipped. `
+                  : ""}Transfers and duplicates are kept out of your totals.`
               : `${file?.name} was read, but no rows looked like transactions. ${isPdf
                   ? "This statement layout is not supported by the parser yet."
                   : "Check the file has date, merchant or description, and amount columns."}`}
@@ -669,14 +751,20 @@ function ImportView({ onImported, onGoto }) {
           />
         )}
 
-        {step < 2 && (
+        {step < 3 && (
           <div className="wizardFoot">
             <Button variant="ghost" icon={ArrowLeft} disabled={step === 0 || busy} onClick={() => { setStep(step - 1); setError(""); }}>
               Previous
             </Button>
-            <Button icon={step === 1 ? Check : ArrowRight} disabled={step === 0 || !file} loading={busy} onClick={confirmImport}>
-              {step === 1 ? "Import transactions" : "Continue"}
-            </Button>
+            {step < 2 ? (
+              <Button icon={ArrowRight} disabled={step === 1 && !file} onClick={() => setStep(step + 1)}>
+                Continue
+              </Button>
+            ) : (
+              <Button icon={Check} disabled={!file} loading={busy} onClick={confirmImport}>
+                Import transactions
+              </Button>
+            )}
           </div>
         )}
       </Card>

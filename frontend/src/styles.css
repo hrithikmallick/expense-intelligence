@@ -735,6 +735,52 @@ textarea.control { height: auto; min-height: 84px; padding: var(--sp-3); resize:
   gap: var(--sp-3);
   padding: var(--sp-3) 0;
   border-top: 1px solid var(--slate-100);
+  flex-wrap: wrap;
+}
+
+.choiceGrid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: var(--sp-3);
+}
+
+.choice {
+  display: grid;
+  justify-items: start;
+  gap: var(--sp-1);
+  padding: var(--sp-4);
+  border: 1.5px solid var(--border);
+  border-radius: var(--r-md);
+  background: var(--surface);
+  text-align: left;
+  cursor: pointer;
+  font: inherit;
+  transition: border-color var(--ease), background var(--ease), box-shadow var(--ease);
+}
+
+.choice:hover { border-color: var(--border-strong); box-shadow: var(--shadow-xs); }
+
+.choice.active {
+  border-color: var(--brand-500);
+  background: var(--brand-50);
+  box-shadow: 0 0 0 3px var(--ring);
+}
+
+.choiceIcon {
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  margin-bottom: var(--sp-1);
+  border-radius: var(--r-sm);
+  background: var(--slate-100);
+  color: var(--slate-600);
+}
+
+.choice.active .choiceIcon { background: var(--brand-100); color: var(--brand-700); }
+
+@media (max-width: 640px) {
+  .choiceGrid { grid-template-columns: 1fr; }
 }
 
 .accountRow:first-child { border-top: 0; padding-top: 0; }

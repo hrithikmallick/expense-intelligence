@@ -5,6 +5,16 @@ from datetime import date, datetime
 from fastapi import HTTPException
 
 from app.services.intelligence import categorize, normalize_merchant, parse_amount
+from app.services.statements import category_for, classify_bank_row
+
+DESCRIPTION_COLUMNS = ("merchant", "description", "narration", "particulars", "details")
+DATE_COLUMNS = ("date", "transaction_date", "transaction date", "value date", "txn date")
+DEBIT_COLUMNS = ("debit", "withdrawal", "withdrawal amt", "debit amount", "dr")
+CREDIT_COLUMNS = ("credit", "deposit", "deposit amt", "credit amount", "cr")
+
+
+def first_value(data: dict, columns: tuple[str, ...]) -> str:
+    return next((data[column].strip() for column in columns if data.get(column, "").strip()), "")
 
 
 def parse_date(value: str) -> date:
@@ -25,6 +35,52 @@ def decode_csv(content: bytes) -> str:
             status_code=400,
             detail="This CSV could not be read. Save it as UTF-8 text and try again.",
         ) from exc
+
+
+def parse_bank_csv(content: str, source: str) -> tuple[list[dict], int]:
+    """Reads a bank statement CSV with separate debit and credit columns.
+
+    Returns (rows, skipped). Unlike the card parser, one bad row does not abort the
+    import: a real bank export routinely carries a malformed opening-balance or
+    summary line, and losing 500 good rows to one of them helps nobody. Skipped rows
+    are counted so the ingestion job can report a partial import instead of a clean
+    success.
+    """
+    rows: list[dict] = []
+    skipped = 0
+    for row in csv.DictReader(io.StringIO(content)):
+        data = {k.lower().strip(): (v or "") for k, v in row.items() if k}
+        raw = first_value(data, DESCRIPTION_COLUMNS)
+        txn_date = first_value(data, DATE_COLUMNS)
+        debit = first_value(data, DEBIT_COLUMNS)
+        credit = first_value(data, CREDIT_COLUMNS)
+        if not raw or not txn_date or not (debit or credit):
+            skipped += bool(raw or txn_date or debit or credit)
+            continue
+        direction = "debit" if debit else "credit"
+        try:
+            amount = parse_amount(debit or credit)
+            parsed_date = parse_date(txn_date)
+        except HTTPException:
+            skipped += 1
+            continue
+        merchant = normalize_merchant(raw)
+        transaction_type = classify_bank_row(raw, direction)
+        rows.append(
+            {
+                "transaction_date": parsed_date,
+                "merchant_raw": raw,
+                "merchant": merchant,
+                "amount": amount,
+                "category": category_for(transaction_type, merchant, raw),
+                "source": source,
+                "confidence": "0.78",
+                "direction": direction,
+                "transaction_type": transaction_type,
+                "description": raw,
+            }
+        )
+    return rows, skipped
 
 
 def parse_csv_statement(content: str, source: str) -> list[dict]:

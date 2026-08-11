@@ -95,3 +95,96 @@ def test_conversations_list_only_shows_your_own(client: TestClient, account):
         register(other, {**account, "email": f"z-{account['email']}"})
         assert other.get("/agent/conversations").json() == []
     assert [row["title"] for row in client.get("/agent/conversations").json()] == ["Mine"]
+
+
+# --- conversation memory -------------------------------------------------------
+
+
+@requires_db
+def test_history_is_replayed_so_follow_ups_resolve(client: TestClient, account):
+    from app.agent.manager import conversation_context
+
+    user_id = register(client, account).json()["id"]
+    thread = create_conversation(user_id, "How much did I spend on food?")
+    add_message(thread, "user", "How much did I spend on food?")
+    add_message(thread, "assistant", "INR 2,690.00", agent="transaction")
+
+    context = conversation_context(thread, "and last month?")
+
+    assert [m.role for m in context] == ["user", "assistant", "user"]
+    assert context[0].content == "How much did I spend on food?"
+    assert context[-1].content == "and last month?"
+
+
+@requires_db
+def test_a_brand_new_thread_sends_only_the_question(client: TestClient, account):
+    from app.agent.manager import conversation_context
+
+    user_id = register(client, account).json()["id"]
+    thread = create_conversation(user_id, "hello")
+
+    context = conversation_context(thread, "How much did I spend?")
+    assert len(context) == 1
+    assert context[0].role == "user"
+
+
+@requires_db
+def test_history_is_capped_so_a_long_thread_cannot_crowd_out_the_tools(
+    client: TestClient, account
+):
+    from app.agent.manager import HISTORY_TURNS, conversation_context
+
+    user_id = register(client, account).json()["id"]
+    thread = create_conversation(user_id, "start")
+    for index in range(30):
+        add_message(thread, "user", f"question {index}")
+        add_message(thread, "assistant", f"answer {index}")
+
+    context = conversation_context(thread, "latest")
+    assert len(context) == HISTORY_TURNS + 1
+    assert context[-1].content == "latest"
+
+
+@requires_db
+def test_tool_results_are_not_replayed_as_context(client: TestClient, account):
+    """Only role and content go back to the model.
+
+    Replaying tool output would let a stale figure survive into a new answer instead
+    of being re-derived from the database.
+    """
+    from app.agent.manager import conversation_context
+
+    user_id = register(client, account).json()["id"]
+    thread = create_conversation(user_id, "q")
+    add_message(thread, "user", "q")
+    add_message(
+        thread, "assistant", "INR 1,240.00", agent="transaction",
+        tool_calls=["calculate_spending_tool"],
+    )
+
+    context = conversation_context(thread, "again?")
+    assert all("calculate_spending_tool" not in (m.content or "") for m in context)
+
+
+@requires_db
+def test_one_users_history_never_leaks_into_another_thread(client: TestClient, account):
+    from app.agent.manager import conversation_context, resolve_conversation
+
+    user_id = register(client, account).json()["id"]
+    private = create_conversation(user_id, "my private question")
+    add_message(private, "user", "my private question")
+
+    with TestClient(app) as other:
+        intruder = register(other, {**account, "email": f"h-{account['email']}"}).json()["id"]
+        resolved = resolve_conversation(intruder, private, "what did they ask?")
+        context = conversation_context(resolved, "what did they ask?")
+
+    assert resolved != private
+    assert len(context) == 1
+    assert all("private" not in (m.content or "") for m in context)
+
+
+def test_agents_are_told_not_to_reuse_figures_from_history():
+    text = " ".join(TRANSACTION_INSTRUCTIONS).lower()
+    assert "not a source of financial data" in text
+    assert "call a tool again for every figure" in text

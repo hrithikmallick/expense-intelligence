@@ -21,6 +21,11 @@ FINANCIAL_SAFETY_RULES = [
     "All amounts are Indian Rupees. Write them as INR, for example INR 1,240.00.",
     "Never use a dollar sign or any other currency symbol unless a tool result "
     "explicitly names that currency.",
+    # Earlier turns are replayed so follow-ups resolve. They are conversation context
+    # only: reusing a figure from them would let a stale number outlive the data.
+    "Earlier messages tell you what the user is referring to. They are not a source "
+    "of financial data.",
+    "Call a tool again for every figure, even if you gave that figure a moment ago.",
 ]
 
 ROUTER_INSTRUCTIONS = [

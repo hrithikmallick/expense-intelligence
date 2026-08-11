@@ -1,31 +1,79 @@
 # Pending Features
 
 Everything in `feature_usecase.md` that is **not built**, **partially built**, or
-**built but never checked**, as of 2026-08-10.
+**built but never checked**, re-audited 2026-08-10 after ingestion Phases 1 and 2.
 
-Section numbers refer to `feature_usecase.md`. Implementation status was read from the
-code, not from `implementation_plan.md`.
+Section numbers refer to `feature_usecase.md`. Status was read from the code and the
+live database, not from the other plan documents.
 
-Current validation baseline: `ruff` clean, `pytest` 56 passed 0 skipped,
-`npm run build` passes, migrations `001`–`005` applied, agent verified live against
-Ollama `qwen3:4b`.
+Baseline: `ruff` clean, **182 tests passing, 0 skipped**, `npm run build` passes,
+migrations `001`–`008` applied, 22 routes, agent verified live against Ollama
+`qwen3:4b` including a follow-up question resolved from conversation memory.
+
+**Closed 2026-08-10:** the untested money path now has 95 tests, and the assistant has
+conversation memory. One real bug was found and fixed in the process — see below.
+
+---
+
+## 0. Closed 2026-08-10: the two headline gaps
+
+**Bank vs credit-card statements now work.** The upload wizard asks which document it
+is; a bank statement's salary, self-transfers, and card-bill payments are classified
+and kept out of spending (live-verified: ₹90,000 salary + ₹68,300 of transfers
+excluded, totals moved only by the real purchases). Bad bank rows are skipped and
+counted, and the job reports `partial` instead of a fake clean success.
+
+**Gmail now actually reads email.** Per-mailbox Sync now button, bounded targeted
+search (90 days, 25 messages, finance-shaped subjects only), debit-alert extraction
+into transactions, PDF statement attachments routed through the statement adapters,
+re-sync dedupe via `email_messages`. Live-verified end to end against real Google.
+Credited alerts are deliberately ignored (ambiguous between income/refund/transfer).
+
+Celery was evaluated and deliberately deferred: the bounded sync completes in-request.
+
+Still schema-only: `financial_accounts` and `transaction_sources` have no write sites.
+Account selection on upload and fuzzy cross-source dedup are the remaining ingestion
+work (exact merchant/date/amount matches already collapse).
 
 ---
 
 ## 1. Built but never checked
 
-These exist in code and could be wrong. Cheapest wins on this page.
-
 | Item | Why it is unverified |
 |------|----------------------|
-| Currency rule on the subscription agent | The agent printed `$649.00` for INR data. The fix is in `FINANCIAL_SAFETY_RULES` and has a unit test, but the live model was never re-asked after the restart. |
-| Whole UI in a browser | `npm run build` passes and the API is curl-verified, but nobody has clicked through login → upload → correct a transaction → chat. |
-| `services/parsing.py` | **Zero test coverage.** No test touches `parse_csv_statement`, `parse_date`, or `parse_amount`. This is the path that turns a statement into money figures. |
-| `services/intelligence.py` | **Zero test coverage.** `normalize_merchant`, `categorize`, and `duplicate_key` are untested. |
-| Non-CSV upload rejection | `.xlsx` rejection is tested; other unsupported types are still not exhaustively tested. |
-| Duplicate detection | `mark_duplicates` has no test at all. |
+| **Whole UI in a browser** | `npm run build` passes, all views render under SSR, and the API is curl-verified, but nobody has clicked through login → import → correct → chat in a real browser. Hover, drawer animation, and responsive behaviour are unexercised. |
+| **Real Google consent with two mailboxes** | Multi-account is covered by 11 tests using a faked exchange. The live OAuth round trip with two actual Gmail accounts has never been run. |
 | Migration runner idempotency | No test proves a second run is a no-op, or that a failed migration rolls back cleanly. |
 | Session expiry | `expires_at` is enforced in SQL but no test advances time to prove an expired session is rejected. |
+
+`services/parsing.py`, `services/intelligence.py`, and `mark_duplicates` were on this
+list and are now covered by 95 tests across `test_intelligence.py`, `test_parsing.py`,
+and `test_duplicates.py`.
+
+### Bug found by that work, now fixed
+
+`parse_amount("Rs. 1240")` returned **0.1240**. The old regex stripped letters but kept
+the `.` from `Rs.`, leaving `.1240`, which parsed as a fraction — a 10,000x under-count
+on one of the most common Indian statement formats. Replaced with a single anchored
+match that requires the currency prefix to contain no digits. Ambiguous European
+formatting like `1.240,50` now raises a clear 400 instead of silently importing
+`1.24050`.
+
+### Limitations those tests pinned down, not yet fixed
+
+- **One bad row aborts the whole import.** A single malformed date or amount in a
+  500-row statement raises, so nothing is imported. Contradicts §5, and the `partial`
+  job status exists for exactly this and is never set.
+- **Skipped rows are silent.** Rows missing a required column are dropped with no
+  count and no message; `ingestion_jobs.records_skipped` is never written.
+- **Merchant aliases over-match.** Any name containing an alias is rewritten, so
+  "Amazonia Coffee House" becomes "Amazon".
+- **Category keywords over-match.** "prime" belongs to Subscriptions, so
+  "PRIME STEAKHOUSE" is categorised as a subscription.
+- **Slashed dates are read day-first**, so a US-formatted statement is misread and
+  nothing detects it.
+- **`parse_amount` discards the sign.** Correct for card statements, and the reason
+  direction has to come from the adapter in ingestion Phase 3.
 
 ---
 
@@ -33,117 +81,106 @@ These exist in code and could be wrong. Cheapest wins on this page.
 
 ### Data sources (§4)
 
-- **Gmail finance fetch (§4.1).** Gmail OAuth connect/status/disconnect exists with
-  encrypted refresh-token storage, but email search, attachment fetch, reconnect
-  recovery, and UI wiring are not built yet.
-- **Bank statement upload (§4.3).** No distinction between expense, income, transfer,
-  refund, or reversal. Self-transfers would count as spending.
-- **Invoice and receipt upload (§4.4).** No image or PDF handling, no line-item
-  extraction, no linking to an existing transaction.
-- **Manual expense entry (§4.5).** No endpoint and no UI. Cash spending cannot be
-  recorded at all.
-- **Banking API (§4.6).** Explicitly deferred by the spec. Fine.
+- **Gmail finance fetch (§4.1).** Connect, multi-account, status, disconnect, and
+  encrypted refresh-token storage all work. **Email search, message classification,
+  attachment fetch, and reconnect-on-expiry do not exist.** Connecting a mailbox
+  currently has no effect on your data.
+- **Bank statement upload (§4.3).** Schema is ready; the adapter is not. No
+  debit/credit handling, no transfer classification, no `statement_type` on the upload
+  endpoint. See section 0.
+- **Invoice and receipt upload (§4.4).** No image handling, no line-item extraction, no
+  linking to an existing transaction.
+- **Manual expense entry (§4.5).** No endpoint, no UI. Cash cannot be recorded.
+- **Banking API (§4.6).** Deferred by the spec.
 
 ### Financial features
 
 - **Bill and due-date tracking (§14).** No `bills` table, no due-date extraction, no
-  upcoming-bill list, no "approaching due date" warning, no bill↔payment linking.
-- **Budget management (§15).** No `budgets` table. No overall budget, category budgets,
-  savings target, usage tracking, or overspend projection.
-- **Expense forecasting (§18).** No month-end projection.
+  upcoming-bill list, no warning, no bill↔payment linking.
+- **Budget management (§15).** No `budgets` table, no budgets of any kind.
+- **Expense forecasting (§18).** Not started.
 - **Can-I-afford-it (§19).** Not started.
-- **Unusual transaction detection (§20).** No anomaly signals, no user
-  valid/suspicious/ignored feedback loop.
-- **Refund tracking (§21).** No `refunds` table, no refund lifecycle, no
-  promised-but-not-received view. A refund would currently be counted as ordinary data
-  rather than reducing the related expense.
-- **Reimbursement and business expense (§22).** No expense tagging, no report, no export.
-- **Shared expenses (§23).** Deferred by the spec. Not started.
-- **Web search (§24).** No tool, no source-link display, no rule enforcement that
-  private data never reaches the search provider.
+- **Unusual transaction detection (§20).** Not started.
+- **Refund tracking (§21).** `transaction_type='refund'` exists as a value, but there
+  is no `refunds` table, no lifecycle, no promised-but-not-received view, and no logic
+  reducing the original expense.
+- **Reimbursement and business expense (§22).** No tagging, no report, no export.
+- **Shared expenses (§23).** Deferred by the spec.
+- **Web search (§24).** No tool, no source links, no rule keeping private data out.
 
 ### Platform
 
-- **Redis (§28).** Not running, not configured.
-- **Background processing (§28).** Every upload is handled synchronously inside the
-  request. A large statement will block the request.
-- **Rate limiting (§33 Phase 7).** None.
-- **Audit record of important actions (§30).** Tool calls are recorded per message, but
-  logins, uploads, corrections, and deletions are not audited.
-- **Account and data deletion (§30).** A user cannot delete their data or their account.
-  `on delete cascade` is in the schema, but no endpoint triggers it.
-- **HTTPS / production config (§30).** `SESSION_COOKIE_SECURE` defaults false and there
-  is no production profile.
-- **Logging policy (§30).** The rule "never log card numbers, tokens, or full payloads"
-  is not enforced anywhere, because there is no logging configuration at all.
+- **Redis and background processing (§28).** Uploads and any future Gmail sync run
+  synchronously inside the request. A large statement blocks it.
+- **Rate limiting.** None.
+- **Audit of important actions (§30).** Agent tool calls are recorded per message;
+  logins, uploads, corrections, connects, and disconnects are not.
+- **Account and data deletion (§30).** `on delete cascade` is in the schema but no
+  endpoint triggers it. A user cannot delete their data or their account.
+- **HTTPS / production profile (§30).** `SESSION_COOKIE_SECURE` defaults false.
+- **Logging policy (§30).** "Never log card numbers, tokens, or full payloads" is
+  unenforced because there is no logging configuration at all.
 
 ---
 
 ## 3. Partially implemented
 
-### Statement upload and extraction (§4.2, §6)
+### Statement extraction (§4.2, §6)
 
-Works: CSV and first-pass PDF upload, deterministic, with a per-file ingestion job.
+Works: CSV and text-based PDF, deterministic, per-file ingestion job and document
+record, clear 400s for unreadable files.
 
 Missing:
-- **PDF parsing depth.** A generic deterministic parser exists, but it is not
-  issuer-specific and will miss many real statement layouts.
-- **Excel parsing.** Also rejected, despite being listed.
-- **Issuer-specific parsers.** One generic column-mapping parser handles everything.
-- **LLM fallback** for unclear structure, and the required validation of any
-  LLM-produced amount against the source document.
-- **Statement-level fields.** Card issuer, statement period, card suffix, total due,
-  minimum due, due date, credit limit, available limit are never extracted.
-- **Transaction fields.** §6 lists 23; roughly 13 exist. Absent: financial account id,
-  source id, posting date, description, subcategory, payment-method detail, card last
-  four, reference number, location, and a categorization confidence separate from
-  extraction confidence.
-- **Raw record retention.** Only `merchant_raw` is kept, not the original row, so full
-  traceability is not possible.
+- **Bank vs credit-card distinction.** One code path for both.
+- **Statement-level fields.** Issuer, statement period, card suffix, total due, minimum
+  due, due date, credit limit, available limit — none extracted. Bills depend on these.
+- **Issuer-specific parsers.** One generic regex handles every PDF layout.
+- **Excel.** Rejected, though §4.2 lists it.
+- **LLM fallback** for unclear structure, with source validation of any amount.
+- **Transaction fields.** §6 lists 23. The columns now exist for most, but the parsers
+  populate roughly 13; `card_last_four`, `reference_number`, `posting_date`,
+  `description`, subcategory, and location are still never filled.
+- **Raw record retention.** Only `merchant_raw` is kept, not the original line.
 
 ### Confidence scoring (§6, §8)
 
-`confidence` is a **hardcoded constant**: `0.78` for every CSV row, `0.86` by default.
-Nothing computes it. The frontend review filter thresholds at `0.8`, so today every CSV
-import is flagged for review and every seeded row is not, regardless of actual quality.
+Still a **hardcoded constant**: `0.78` for CSV rows, `0.62` for PDF rows, `0.86`
+default. Nothing computes it. The review filter thresholds at `0.8`, so *every*
+imported row is flagged for review and every seeded row is not, regardless of quality.
 The review UI is real; the signal driving it is not.
 
 ### Merchant normalization (§7)
 
-Works: a four-entry alias map (`amzn`, `amazon`, `swiggy`, `netflix`) plus title-casing.
+Works: a **four-entry** alias map plus title-casing.
 
-Missing:
-- Removal of payment-gateway prefixes, location suffixes, and bank formatting.
-- **Learning from user corrections.** The spec requires remembering a correction and
-  applying it to future matching transactions. A correction currently updates one row
-  and nothing else. No rules table exists.
+Missing: gateway prefixes, location suffixes, bank formatting, and — required by §7 —
+**learning from user corrections**. A correction updates one row and teaches the system
+nothing. No rules table.
 
 ### Categorization (§8)
 
-Works: six keyword rules, user-correctable.
+Works: **six** keyword rules, user-correctable.
 
-Missing:
-- 19 categories are suggested; 6 are implemented.
-- **Subcategories** are not supported at all.
-- **User-specific rules taking priority** over the general model.
-- Optional LLM classification.
-- Category correction does not influence any future transaction.
+Missing: the other 13 suggested categories, subcategories entirely, user-specific rules
+taking priority, and optional LLM classification. A correction influences nothing
+future.
 
 ### Duplicate detection (§9)
 
-Works: exact `(merchant, date, amount)` match within one user, flagged not deleted.
+Works: exact `(merchant, date, amount)` within one user, flagged not deleted.
 
 Missing:
-- Reference number, card suffix, currency, and a time-difference tolerance. Same
-  purchase a day apart, or via a different source, will not match.
-- **Canonical transaction with multiple source references.** No `transaction_sources`
-  table, so the "one event, many sources" model in §9 does not exist.
-- Manual merge, and un-merging a false positive.
+- Reference number, card suffix, currency, and date tolerance. The same purchase from
+  two sources, or a day apart, will not match.
+- **`transaction_sources` exists but nothing writes to it**, so the "one event, many
+  sources" model in §9 is schema-only.
+- Manual merge and un-merge.
 
 ### Dashboard (§10)
 
-Present: total spending, transaction count, category breakdown, merchant breakdown,
-recent transactions, current-vs-previous month, subscriptions, two insights.
+Present: total spending, counted-transaction count, excluded-transfer count, category
+and merchant breakdown, recent transactions, current-vs-previous month, subscriptions,
+two insights. Totals correctly exclude transfers and say so.
 
 Missing: total income, remaining budget, credit-card outstanding, upcoming bills,
 savings rate, daily and weekly trends, payment-method distribution, unusual
@@ -151,153 +188,145 @@ transactions, pending refunds.
 
 ### Assistant (§11)
 
-Works: intent → tool → verified number → explanation, over a real model.
+Works: intent → tool → verified figure → explanation, over a real model, with
+untrusted-content rules and tool-call audit. Spend tools respect Rule B, so the
+assistant cannot report a different number than the dashboard.
+
+**Conversation memory now works.** `run_agent_chat` replays the last 8 turns from
+Postgres as `List[Message]` into `agent.run(input=...)`. Agno's own store was
+deliberately not used, so the architecture rule that the agent owns no database access
+still holds. Only role and content are replayed — tool results are not, so no figure
+can survive from an earlier answer instead of being re-derived. Verified live: turn 1
+"How much did I spend on food?" returned INR 1,240.00, and turn 2 "What about
+shopping?" — a bare fragment — resolved correctly to INR 5,299.00 with a fresh tool
+call.
 
 Missing:
-- **Follow-up context. The agent has no memory.** `run_agent_chat` stores both messages
-  and returns a stable `conversation_id`, but calls `agent.run(message)` with the
-  current message only. Prior turns are never replayed. A follow-up like "and last
-  month?" cannot work. Storage exists; the read path does not.
 - Highlighting the largest contributing transactions alongside a total.
-- The response no longer returns transaction rows, so the UI cannot drill through
-  from an answer.
+- Drill-through from an answer to its transactions.
+- History is capped at 8 turns with no summarisation, so a very long thread loses its
+  early context.
 
 ### Transaction search (§12)
 
-Works: category, merchant, min/max amount, and date range, as validated filters the
-agent fills in. SQL is never model-generated.
+Works: category, merchant, min/max amount, date range as validated filters.
 
-Missing filters: payment method, account, card, transaction type, and source. The
-frontend "filter" box is a client-side substring match over already-loaded rows, not a
-query.
+Missing: payment method, account, card, transaction type, and source filters. The
+frontend search box is still a client-side substring match over loaded rows.
 
 ### Subscription detection (§13)
 
-Works: groups by merchant, flags a merchant with 3+ transactions or the `Subscriptions`
-category.
+Works: groups by merchant, flags 3+ occurrences or the `Subscriptions` category.
 
-Missing:
-- **Real interval detection.** Frequency is the hardcoded string `"Monthly"` and the
-  next date is always `latest + 30 days`. Quarterly, half-yearly, and annual patterns
-  are not detected and would be mislabelled monthly.
-- Amount-similarity checking, so an irregular merchant with 3+ visits is called a
-  subscription.
-- Duplicate-subscription flagging, and price-increase flagging.
-- Subscriptions are recomputed on read and never stored, so there is no history.
+Missing: **real interval detection** — frequency is the hardcoded string `"Monthly"`
+and the next date is always `latest + 30 days`, so quarterly and annual patterns are
+mislabelled. Also no amount-similarity check, no duplicate-subscription flag, no
+price-increase flag, and no stored history.
 
-### Spending comparison (§17)
+### Spending comparison (§17) and insights (§16)
 
-Works: current vs previous calendar month, total only.
-
-Missing: week, quarter, and year comparisons; percentage change; per-category and
-per-merchant deltas; and the explanation of *why* spending moved.
-
-### Insights (§16)
-
-Works: two derived strings — largest category, and detected recurring merchants.
-
-Missing: month-over-month category shifts, merchant frequency changes, aggregate cost
-of many small subscriptions, higher-than-normal bills, the calculation trail behind
-each insight, and the ability to open the related transactions.
+Comparison is current vs previous month, total only — no week, quarter, year,
+percentage change, per-category delta, or explanation of *why*. Insights are two
+derived strings with no calculation trail and no drill-through.
 
 ### Agent architecture (§25, §26)
 
-Works: two specialists (transaction, subscription), deterministic routing, five tools,
-untrusted-content rules, tool-call audit.
-
-Missing tools from the §25 list of 14: compare spending periods, get upcoming bills,
-track refunds, detect unusual transactions, get budget status, forecast monthly
-spending, analyze planned purchase, search public web, search Gmail.
-
-Missing agent roles from §26: ingestion, statement parsing, classification, budget,
-anomaly, and recommendation. The router agent is written as a prompt but not wired.
+Two specialists and five tools. Missing from the §25 list of 14: compare periods,
+upcoming bills, track refunds, detect unusual, budget status, forecast, analyze planned
+purchase, web search, Gmail search. Missing agent roles from §26: ingestion, statement
+parsing, classification, budget, anomaly, recommendation.
 
 ### Frontend (§27)
 
-Works: login/register, dashboard, upload, transaction list with review filter and
-inline correction, chat.
+Works: login/register with Google SSO, dashboard, import wizard with Gmail
+multi-account, transactions with review filter and inline correction, assistant, mobile
+drawer, skeletons and empty states.
 
-Missing: a real router (everything is one scrolling page with anchors), a Gmail connect
-page, a settings page for managing sources, and clear per-source processing state.
+Missing: a dedicated Sources page, a settings page, and per-source processing state.
 
 ### Error handling (§31)
 
-Works: `400` on unsupported upload, `failed` job status, `503` when the model is down.
+Works: clear 400s for unreadable CSV/PDF and unsupported types, `failed` job status,
+Gmail failures returned to the app rather than as raw JSON, 503 when the model is down.
 
-Missing: partial-completion status, a stored reason per failed record, user-triggered
-retry, and the "reconnect Gmail" path.
+Missing: the `partial` status is in the schema but never set; no stored reason per
+failed record; no user-triggered retry; no Gmail reconnect-on-expiry path.
 
 ---
 
-## 4. Database entities not yet created (§29)
+## 4. Database entities (§29)
 
-Exists: `users`, `sessions`, `transactions`, `ingestion_jobs`, `conversations`,
-`messages`, `schema_migrations`.
+**Exists:** `users`, `sessions`, `google_identities`, `transactions`,
+`ingestion_jobs`, `conversations`, `messages`, `connected_accounts`, `oauth_tokens`,
+`uploaded_documents`, `financial_accounts`, `data_sources`, `transaction_sources`,
+`schema_migrations`.
 
-Missing: `financial_accounts`, `data_sources`, `transaction_sources`, `merchants`,
-`categories`, `budgets`, `subscriptions`, `bills`, `refunds`, `insights`.
+**Written to by application code:** all of the above **except** `financial_accounts`
+and `transaction_sources`, which are schema-only groundwork.
 
-`subscriptions` and `insights` are computed on every read rather than stored, which is
-why no history or trend over them is possible.
+**Still missing:** `merchants`, `categories`, `budgets`, `bills`, `refunds`,
+`insights`, and a stored `subscriptions` table. Subscriptions and insights are
+recomputed on every read, which is why no history or trend over them is possible.
 
 ---
 
 ## 5. MVP scope gap (§32)
 
-Of the MVP list, still missing:
+Still missing from the §32 list:
 
-- Identifying financial emails and statement attachments
-- Credit-card due-date extraction
-- UI wiring for Gmail connect
+- Gmail **identification of financial emails and statement attachments** (connect works;
+  reading does not)
+- Credit-card **due-date extraction**
 
-Everything else on the §32 list is in place.
+PDF statement parsing is now present, so it has come off this list.
 
 ---
 
-## 6. The §34 demo cannot complete yet
+## 6. The §34 demo
 
 | Demo step | Status |
 |---|---|
-| Log in | Works |
-| Upload a credit-card statement | CSV and first-pass PDF support |
+| Log in | Works, password or Google SSO |
+| Upload a credit-card statement | Works, CSV and text PDF |
 | Extract transactions | Works |
 | Show total and category breakdown | Works |
 | Detect recurring payments | Works, but frequency is always "Monthly" |
 | Ask how much was spent on food | Works, correct figure from a tool |
-| Connect Gmail | Backend OAuth flow built; UI wiring still pending |
+| Connect Gmail | **Connect works; it does not ingest anything yet** |
 | Identify a credit-card bill email | **Not built** |
 | Show due date and total due | **Not built** |
 
-The demo stops at the Gmail step.
+The demo now runs to the Gmail step and stops there.
 
 ---
 
-## 7. Suggested order
+## 7. Recommended order
 
-1. **Test the untested money path.** `services/parsing.py` and
-   `services/intelligence.py` decide every figure in the product and have no tests.
-   Cheapest risk reduction available.
-2. **Give the agent conversation memory.** The storage is already there; only the read
-   path is missing. Small change, and §11 currently does not hold without it.
-3. **Re-check the currency fix live, and click through the UI.** Minutes of work.
-4. **PDF statement parsing + credit-card bill tracking.** These close most of the
-   remaining §32 MVP gap and unblock the demo's second half.
-5. **Google SSO, then Gmail.** The largest remaining chunk. Needs real Google Cloud
-   credentials.
-6. **Celery + Redis** once PDF and Gmail work exists to move off the request path.
-7. Budgets, forecasting, anomalies, refunds — the §15–§21 feature block.
+1. ~~Test the untested money path~~ — **done**, 95 tests, one 10,000x bug fixed.
+2. ~~Give the agent conversation memory~~ — **done**, verified live.
+3. **Ingestion Phase 3** — split bank vs credit-card upload. This is what makes
+   `transaction_type` real rather than theoretical, and closes section 0.
+4. **Click through the UI in a browser**, and run the real Google consent flow with two
+   mailboxes.
+5. **Ingestion Phases 4 and 5** — cross-source dedup, then Gmail as a feeder. These
+   complete the three-channel story.
+6. **Bills and due dates**, which finishes the §32 MVP and the §34 demo.
+7. Budgets, forecasting, anomalies, refunds — the §15–§21 block.
+8. **Celery** once there is enough long-running work to justify it.
 
 ---
 
 ## 8. Known issues not tied to a feature
 
-- **Confidence is fake** (see §3 above). Any review workflow built on it is built on a
+- **Confidence is fake** (section 3). Any review workflow built on it rests on a
   constant.
 - **`subscriptions()` and `dashboard_summary()` load every transaction into Python** to
   aggregate. Fine at demo size, will not hold at real volume; these belong in SQL.
-- **`backend/.env` holds a real-looking `OPENAI_API_KEY`** on a commented line. It is
-  correctly gitignored and was never committed, but it should be rotated and removed.
-- **Model latency is 1m40s–2m per turn** on `qwen3:4b` locally. Too slow to demo.
-- **Tool selection is loose.** The model answered a spending question via
-  `get_category_breakdown_tool` rather than `calculate_spending_tool`. Correct answer,
-  but worth watching as more tools are added.
+- **`transactions.source` is still the legacy overloaded column**, now duplicated by
+  `data_source_id`. Scheduled for removal in ingestion Phase 4.
+- **`backend/.env` holds a real-looking `OPENAI_API_KEY`** on a commented line.
+  Correctly gitignored and never committed, but it should be rotated and removed.
+- **Model latency is ~1m23s per turn** on `qwen3:4b` locally. Too slow to demo; switch
+  `AGENT_DEFAULT_PROVIDER=openai` when speed matters.
+- **Gmail requires browsing at `localhost:5173`**, not `127.0.0.1:5173`, because the
+  session cookie is host-scoped and the redirect URI is registered on `localhost`.
